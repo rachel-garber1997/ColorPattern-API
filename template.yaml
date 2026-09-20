@@ -84,6 +84,18 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/${AuthorizerFunction}"
       RetentionInDays: 14
 
+  # SAM does not auto-generate this for a Lambda authorizer referenced via
+  # FunctionArn (unlike the invoke permissions it creates for HttpApi Events
+  # on ApiFunction below) - without it, API Gateway gets AccessDenied trying
+  # to invoke the authorizer and every authenticated request 500s.
+  AuthorizerFunctionInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AuthorizerFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*"
+
   # --- API ------------------------------------------------------------------
 
   HttpApi:

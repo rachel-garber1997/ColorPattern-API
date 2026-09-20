@@ -24,6 +24,12 @@
       "Resource": "arn:aws:cloudformation:us-east-1:448592647965:stack/color-pattern-api*/*"
     },
     {
+      "Sid": "CloudFormationServerlessTransform",
+      "Effect": "Allow",
+      "Action": "cloudformation:CreateChangeSet",
+      "Resource": "arn:aws:cloudformation:us-east-1:aws:transform/Serverless-2016-10-31"
+    },
+    {
       "Sid": "CloudFormationAccountWideReadOnly",
       "Effect": "Allow",
       "Action": [
@@ -54,6 +60,7 @@
       "Effect": "Allow",
       "Action": [
         "lambda:CreateFunction",
+        "lambda:InvokeFunction",
         "lambda:UpdateFunctionCode",
         "lambda:UpdateFunctionConfiguration",
         "lambda:GetFunction",
@@ -76,7 +83,8 @@
       "Action": "apigateway:*",
       "Resource": [
         "arn:aws:apigateway:us-east-1::/apis",
-        "arn:aws:apigateway:us-east-1::/apis/*"
+        "arn:aws:apigateway:us-east-1::/apis/*",
+        "arn:aws:apigateway:us-east-1::/tags/*"
       ]
     },
     {
@@ -118,7 +126,9 @@
         "logs:PutRetentionPolicy",
         "logs:TagResource",
         "logs:ListTagsForResource",
-        "logs:DescribeLogStreams"
+        "logs:DescribeLogStreams",
+        "logs:FilterLogEvents",
+        "logs:GetLogEvents"
       ],
       "Resource": [
         "arn:aws:logs:us-east-1:448592647965:log-group:/aws/lambda/color-pattern-*",
