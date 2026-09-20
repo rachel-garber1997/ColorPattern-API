@@ -1,0 +1,45 @@
+version = 0.1
+
+# `profile` pins every SAM CLI action (build/deploy/sync/local) to the
+# dedicated `color-pattern` AWS CLI profile - a separate IAM user, scoped only
+# to this project's resources, so it never touches the unrelated LoyaltyStamps
+# project's IAM identity or permissions even though both live in the same AWS
+# account. See README.md's "AWS setup" section for how that user was created.
+[default.deploy.parameters]
+stack_name = "color-pattern-api"
+s3_bucket = "color-pattern-api-sam-artifacts-448592647965-us-east-1"
+s3_prefix = "color-pattern-api"
+region = "us-east-1"
+profile = "color-pattern"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "Stage=\"dev\""
+image_repositories = []
+
+[default.build.parameters]
+profile = "color-pattern"
+
+[default.sync.parameters]
+stack_name = "color-pattern-api"
+profile = "color-pattern"
+watch = true
+
+[default.local_start_api.parameters]
+warm_containers = "EAGER"
+
+# A separate stack, not a toggle on the one above: its own Lambda, API
+# Gateway, and DynamoDB table, so prod never shares data with dev. Selected
+# via `sam deploy --config-env prod` (what `make deploy-prod` does).
+[prod.deploy.parameters]
+stack_name = "color-pattern-api-prod"
+s3_bucket = "color-pattern-api-sam-artifacts-448592647965-us-east-1"
+s3_prefix = "color-pattern-api-prod"
+region = "us-east-1"
+profile = "color-pattern"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "Stage=\"prod\""
+image_repositories = []
+
+[prod.build.parameters]
+profile = "color-pattern"

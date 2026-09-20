@@ -1,0 +1,14 @@
+{
+  "version": "2.0",
+  "routeKey": "GET /patterns/{pattern_id}",
+  "rawPath": "/patterns/example-id",
+  "rawQueryString": "",
+  "headers": {},
+  "pathParameters": { "pattern_id": "example-id" },
+  "requestContext": {
+    "stage": "$default",
+    "http": { "method": "GET", "path": "/patterns/example-id" }
+  },
+  "isBase64Encoded": false,
+  "body": null
+}

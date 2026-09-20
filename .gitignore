@@ -1,0 +1,21 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# SAM
+.aws-sam/
+samconfig.toml.bak
+
+# Generated per-stage shared-secret API keys - never commit these
+.api-key.*
+
+# Env / secrets
+.env
+.env.*
+
+# OS
+.DS_Store

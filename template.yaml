@@ -1,0 +1,152 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  color-pattern API - API Gateway (HTTP API) + Lambda (Python) + DynamoDB,
+  secured by a shared-secret API key checked in a Lambda authorizer.
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Architectures: [arm64]
+    Timeout: 10
+    MemorySize: 256
+    Tracing: Active
+    Environment:
+      Variables:
+        POWERTOOLS_LOG_LEVEL: INFO
+        TABLE_NAME: !Ref PatternsTable
+        STAGE: !Ref Stage
+        APP_VERSION: !Ref Version
+        # Empty in every deployed environment; `sam local` overrides this via
+        # env.local.json to point boto3 at DynamoDB Local instead of real AWS.
+        # `--env-vars` can only override a variable already declared here, so
+        # it must be declared even though deployed stacks never set it.
+        DYNAMODB_ENDPOINT_URL: ""
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+
+  # Set by `make deploy` to the current git commit SHA, so GET /health
+  # reports exactly what's live - no separate manual version bump needed.
+  Version:
+    Type: String
+    Default: dev
+
+  # The shared secret every non-/health request must send as the `x-api-key`
+  # header. No default: the Makefile deploy targets generate one on first
+  # deploy per stage (kept in a gitignored .api-key.<stage> file) and pass it
+  # in explicitly, so the same key persists across redeploys.
+  ApiKeyValue:
+    Type: String
+    NoEcho: true
+
+Resources:
+  PatternsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "color-pattern-${Stage}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  # --- Auth (Lambda authorizer checking a shared-secret header) -----------
+  #
+  # HTTP APIs (unlike REST APIs) don't support the classic API Gateway
+  # "usage plan + API key" feature, so this is the standard replacement:
+  # a small Lambda authorizer that compares the `x-api-key` header against
+  # ApiKeyValue. GET /health is explicitly exempted below (Auth: NONE).
+
+  AuthorizerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "color-pattern-authorizer-${Stage}"
+      CodeUri: src/
+      Handler: app.authorizer.handler
+      Description: Checks the x-api-key header against ApiKeyValue
+      Environment:
+        Variables:
+          API_KEY: !Ref ApiKeyValue
+
+  AuthorizerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AuthorizerFunction}"
+      RetentionInDays: 14
+
+  # --- API ------------------------------------------------------------------
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Auth:
+        Authorizers:
+          ApiKeyAuthorizer:
+            FunctionArn: !GetAtt AuthorizerFunction.Arn
+            Identity:
+              Headers:
+                - x-api-key
+              ReauthorizeEvery: 300
+            AuthorizerPayloadFormatVersion: "2.0"
+            EnableSimpleResponses: true
+        DefaultAuthorizer: ApiKeyAuthorizer
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "color-pattern-api-${Stage}"
+      CodeUri: src/
+      Handler: app.main.handler
+      Description: Handles all routes for the color-pattern API
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PatternsTable
+      Events:
+        ProxyApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /{proxy+}
+            Method: ANY
+        # A specific route takes priority over the /{proxy+} catch-all, so
+        # this is the only way to exempt one path from DefaultAuthorizer -
+        # health checks and "what's actually live" checks shouldn't need
+        # credentials, which is the normal convention for this endpoint.
+        HealthApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /health
+            Method: GET
+            Auth:
+              Authorizer: NONE
+    Metadata:
+      BuildMethod: python3.13
+
+  ApiFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ApiFunction}"
+      RetentionInDays: 14
+
+Outputs:
+  ApiUrl:
+    Description: Base URL for the HTTP API
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  TableName:
+    Description: DynamoDB table backing the Patterns resource
+    Value: !Ref PatternsTable
+  ApiFunctionName:
+    Value: !Ref ApiFunction
+  AuthorizerFunctionName:
+    Value: !Ref AuthorizerFunction

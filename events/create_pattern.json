@@ -1,0 +1,13 @@
+{
+  "version": "2.0",
+  "routeKey": "POST /patterns",
+  "rawPath": "/patterns",
+  "rawQueryString": "",
+  "headers": { "content-type": "application/json" },
+  "requestContext": {
+    "stage": "$default",
+    "http": { "method": "POST", "path": "/patterns" }
+  },
+  "isBase64Encoded": false,
+  "body": "{\"name\": \"Widget\", \"description\": \"A small widget\"}"
+}
