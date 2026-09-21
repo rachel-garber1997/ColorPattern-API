@@ -1,0 +1,28 @@
+meta {
+  name: Update Pattern
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/patterns/{{patternId}}
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "description": "Updated from Bruno at {{updatedAt}}"
+  }
+}
+
+script:pre-request {
+  if (!bru.getVar("patternId")) {
+    throw new Error('patternId is not set - run "Create Pattern" first.');
+  }
+  bru.setVar("updatedAt", new Date().toISOString());
+}

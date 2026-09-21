@@ -1,0 +1,17 @@
+meta {
+  name: Get Pattern
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/patterns/{{patternId}}
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  if (!bru.getVar("patternId")) {
+    throw new Error('patternId is not set - run "Create Pattern" first so its post-response script can capture the new id.');
+  }
+}
