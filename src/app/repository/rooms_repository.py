@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 
 import boto3
 from boto3.dynamodb.conditions import Key
-from boto3.dynamodb.types import TypeSerializer
 from botocore.exceptions import ClientError
 
 from app.exceptions import (
@@ -26,18 +25,6 @@ MAX_PLAYERS = 4
 SEED_GUESS_COUNT = 4
 CODE_GENERATION_ATTEMPTS = 5
 MAX_SEED_GUESS_ATTEMPTS = 50
-
-_serializer = TypeSerializer()
-
-
-def _low_level(item: dict) -> dict:
-    """Convert a plain dict to DynamoDB's low-level attribute format.
-
-    The resource-level Table object has no transaction support, so atomic
-    multi-item writes (slot-claiming, room creation) go through the
-    low-level client instead, which needs this format.
-    """
-    return {key: _serializer.serialize(value) for key, value in item.items()}
 
 
 def _now_iso() -> str:
@@ -88,17 +75,6 @@ class RoomsRepository:
         self._table_name = table_name
         resource = dynamodb_resource or boto3.resource("dynamodb")
         self._table = resource.Table(table_name)
-        # Deliberately NOT `resource.meta.client`: under moto, transact_write_items
-        # called through a resource-derived client throws a spurious internal
-        # TypeError on every call, even for a trivial single-item Put. A
-        # freshly constructed low-level client (same region/endpoint) doesn't
-        # hit this - see the two clients' behavior differ identically in prod
-        # (same underlying credentials/session), so this is a moto-only quirk.
-        self._client = boto3.client(
-            "dynamodb",
-            region_name=resource.meta.client.meta.region_name,
-            endpoint_url=resource.meta.client.meta.endpoint_url,
-        )
 
     # --- creation -----------------------------------------------------
 
@@ -113,9 +89,8 @@ class RoomsRepository:
 
         for _ in range(CODE_GENERATION_ATTEMPTS):
             code = generate_room_code()
-            pk = f"ROOM#{code}"
             metadata_item = {
-                "PK": pk,
+                "PK": f"ROOM#{code}",
                 "SK": "METADATA",
                 "mode": mode.value,
                 "sequence_length": sequence_length,
@@ -125,29 +100,12 @@ class RoomsRepository:
                 "created_at": now,
                 "ttl": ttl,
             }
-            transact_items = [
-                {
-                    "Put": {
-                        "TableName": self._table_name,
-                        "Item": _low_level(metadata_item),
-                        "ConditionExpression": "attribute_not_exists(PK)",
-                    }
-                }
-            ]
-            for slot in range(1, MAX_PLAYERS + 1):
-                transact_items.append(
-                    {
-                        "Put": {
-                            "TableName": self._table_name,
-                            "Item": _low_level({"PK": pk, "SK": f"SLOT#{slot}", "ttl": ttl}),
-                        }
-                    }
-                )
-
             try:
-                self._client.transact_write_items(TransactItems=transact_items)
+                self._table.put_item(
+                    Item=metadata_item, ConditionExpression="attribute_not_exists(PK)"
+                )
             except ClientError as exc:
-                if exc.response["Error"]["Code"] == "TransactionCanceledException":
+                if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
                     continue  # room code collision - try another one
                 raise
             else:
@@ -166,81 +124,66 @@ class RoomsRepository:
 
     def join_room(self, code: str, player_id: str, display_name: str) -> Player:
         pk = f"ROOM#{code}"
+        player_sk = f"PLAYER#{player_id}"
 
-        existing = self._table.query(
-            KeyConditionExpression=Key("PK").eq(pk) & Key("SK").begins_with("PLAYER#"),
-        ).get("Items", [])
-        for item in existing:
-            if item["player_id"] == player_id:
-                # Idempotent re-join: hand back their existing seat rather
-                # than trying to claim another one.
-                return Player(
-                    slot=int(item["slot"]),
-                    player_id=item["player_id"],
-                    display_name=item["display_name"],
-                    joined_at=item["joined_at"],
-                )
+        existing = self._table.get_item(Key={"PK": pk, "SK": player_sk}).get("Item")
+        if existing is not None:
+            # Idempotent re-join: hand back their existing membership rather
+            # than rejecting or double-adding them.
+            return Player(
+                player_id=existing["player_id"],
+                display_name=existing["display_name"],
+                joined_at=existing["joined_at"],
+            )
 
         metadata = self._table.get_item(Key={"PK": pk, "SK": "METADATA"}).get("Item")
         if metadata is None:
             raise RoomNotFoundError(code)
         ttl = int(metadata["ttl"])
 
-        open_slots = sorted(
-            self._table.query(
-                KeyConditionExpression=Key("PK").eq(pk) & Key("SK").begins_with("SLOT#"),
-            ).get("Items", []),
-            key=lambda i: i["SK"],
-        )
-        if not open_slots:
+        current_players = self._table.query(
+            KeyConditionExpression=Key("PK").eq(pk) & Key("SK").begins_with("PLAYER#"),
+        ).get("Items", [])
+        # Checking the count and then writing isn't perfectly atomic (two
+        # brand-new players joining in the same instant could both pass this
+        # check when the room has exactly one seat left), but DynamoDB has
+        # no way to conditionally enforce "insert only if fewer than N items
+        # already exist" without a separately-maintained counter attribute,
+        # which would need updates rather than pure inserts/deletes. Good
+        # enough for a code shared between friends, not machine-speed joins.
+        if len(current_players) >= MAX_PLAYERS:
             raise RoomFullError(code)
 
         now = _now_iso()
-        for slot_item in open_slots:
-            slot_number = int(slot_item["SK"].split("#")[1])
-            player_item = {
-                "PK": pk,
-                "SK": f"PLAYER#{slot_number}#{player_id}",
-                "slot": slot_number,
-                "player_id": player_id,
-                "display_name": display_name,
-                "joined_at": now,
-                "ttl": ttl,
-                # Sparse GSI1: only PLAYER# items carry these, so GSI1 holds
-                # nothing but room-membership records. Lets a client query
-                # "every room this playerId has joined" without a scan -
-                # not wired to an endpoint yet, but the data's ready for it.
-                "GSI1PK": player_id,
-                "GSI1SK": now,
-            }
-            transact_items = [
-                {
-                    "Delete": {
-                        "TableName": self._table_name,
-                        "Key": _low_level({"PK": pk, "SK": slot_item["SK"]}),
-                        "ConditionExpression": "attribute_exists(PK)",
-                    }
-                },
-                {
-                    "Put": {
-                        "TableName": self._table_name,
-                        "Item": _low_level(player_item),
-                        "ConditionExpression": "attribute_not_exists(PK)",
-                    }
-                },
-            ]
-            try:
-                self._client.transact_write_items(TransactItems=transact_items)
-            except ClientError as exc:
-                if exc.response["Error"]["Code"] == "TransactionCanceledException":
-                    continue  # someone else claimed this slot first - try the next one
-                raise
-            else:
+        player_item = {
+            "PK": pk,
+            "SK": player_sk,
+            "player_id": player_id,
+            "display_name": display_name,
+            "joined_at": now,
+            "ttl": ttl,
+            # Sparse GSI1: only PLAYER# items carry these, so GSI1 holds
+            # nothing but room-membership records. Lets a client query
+            # "every room this playerId has joined" without a scan - not
+            # wired to an endpoint yet, but the data's ready for it.
+            "GSI1PK": player_id,
+            "GSI1SK": now,
+        }
+        try:
+            self._table.put_item(Item=player_item, ConditionExpression="attribute_not_exists(PK)")
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                # The same player_id joined again in the instant between our
+                # lookup above and this write - hand back that record.
+                existing = self._table.get_item(Key={"PK": pk, "SK": player_sk})["Item"]
                 return Player(
-                    slot=slot_number, player_id=player_id, display_name=display_name, joined_at=now
+                    player_id=existing["player_id"],
+                    display_name=existing["display_name"],
+                    joined_at=existing["joined_at"],
                 )
+            raise
 
-        raise RoomFullError(code)
+        return Player(player_id=player_id, display_name=display_name, joined_at=now)
 
     # --- reading ----------------------------------------------------------
 
@@ -256,7 +199,6 @@ class RoomsRepository:
         players = sorted(
             (
                 Player(
-                    slot=int(i["slot"]),
                     player_id=i["player_id"],
                     display_name=i["display_name"],
                     joined_at=i["joined_at"],
@@ -264,9 +206,8 @@ class RoomsRepository:
                 for i in items
                 if i["SK"].startswith("PLAYER#")
             ),
-            key=lambda p: p.slot,
+            key=lambda p: p.joined_at,
         )
-        open_slots = sum(1 for i in items if i["SK"].startswith("SLOT#"))
         guesses = sorted(
             (
                 Guess(
@@ -292,7 +233,7 @@ class RoomsRepository:
             if i["SK"].startswith("RESULT#")
         ]
         is_solved = any(i["SK"] == "SOLVED" for i in items)
-        is_full = open_slots == 0
+        is_full = len(players) >= MAX_PLAYERS
 
         if mode == GameMode.COMPETITIVE:
             solved = None
@@ -314,7 +255,7 @@ class RoomsRepository:
             seed_guesses=[SeedGuess(**g) for g in metadata.get("seed_guesses", [])],
             created_at=metadata["created_at"],
             players=players,
-            open_slots=open_slots,
+            open_slots=MAX_PLAYERS - len(players),
             is_full=is_full,
             guesses=guesses,
             results=results,
@@ -356,7 +297,7 @@ class RoomsRepository:
             self._table.query(
                 KeyConditionExpression=Key("PK").eq(pk) & Key("SK").begins_with("PLAYER#"),
             ).get("Items", []),
-            key=lambda i: int(i["slot"]),
+            key=lambda i: i["joined_at"],
         )
         if player_id not in {p["player_id"] for p in players}:
             raise PlayerNotInRoomError(code, player_id)

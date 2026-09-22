@@ -50,14 +50,15 @@ def test_create_room_coop_has_no_seed_guesses(repository):
     assert room.seed_guesses == []
 
 
-def test_join_room_assigns_sequential_slots(repository):
+def test_join_room_orders_players_by_join_time(repository):
     room = repository.create_room(GameMode.COOP, 4, 6)
 
     alice = repository.join_room(room.code, "alice", "Alice")
     bob = repository.join_room(room.code, "bob", "Bob")
 
-    assert alice.slot == 1
-    assert bob.slot == 2
+    state = repository.get_room(room.code)
+    assert [p.player_id for p in state.players] == ["alice", "bob"]
+    assert alice.joined_at <= bob.joined_at
 
 
 def test_join_room_is_idempotent_for_same_player(repository):
@@ -66,7 +67,7 @@ def test_join_room_is_idempotent_for_same_player(repository):
     first = repository.join_room(room.code, "alice", "Alice")
     second = repository.join_room(room.code, "alice", "Alice Again")
 
-    assert first.slot == second.slot
+    assert first.joined_at == second.joined_at
     assert second.display_name == "Alice"  # the original join wins, not overwritten
 
 

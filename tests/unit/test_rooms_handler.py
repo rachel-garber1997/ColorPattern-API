@@ -77,8 +77,8 @@ def test_join_room_returns_player(repository, lambda_context, monkeypatch):
 
     assert response["statusCode"] == 201
     body = json.loads(response["body"])
-    assert body["slot"] == 1
     assert body["player_id"] == "alice"
+    assert body["display_name"] == "Alice"
 
 
 def test_join_room_missing_display_name_returns_400(repository, lambda_context, monkeypatch):

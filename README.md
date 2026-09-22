@@ -145,16 +145,27 @@ for the full rationale; in short:
 | Item | SK | Notes |
 |---|---|---|
 | Room metadata | `METADATA` | mode, sequence_length, color_pool_size, the hidden answer, seed guesses (competitive), ttl |
-| Slot | `SLOT#1`..`SLOT#4` | consumed atomically on join (`TransactWriteItems`: delete the slot + put the player) |
-| Player | `PLAYER#<slot>#<playerId>` | also carries `GSI1PK`/`GSI1SK` (sparse index by playerId - not yet wired to an endpoint) |
+| Player | `PLAYER#<playerId>` | also carries `GSI1PK`/`GSI1SK` (sparse index by playerId - not yet wired to an endpoint) |
 | Guess (coop) | `GUESS#<turn>` | one shared sequence; a conditional put on the turn number serializes concurrent submissions |
 | Guess (competitive) | `GUESS#<playerId>#<turn>` | independent per player, no contention |
 | Result (competitive) | `RESULT#<playerId>` | guess_count, solved_at - one per player who finishes |
 | Solved (coop) | `SOLVED` | written once, the moment the shared guess matches |
 
-No `UpdateItem` calls anywhere - room capacity, turn order, and completion are all either derived
-by querying what rows exist, or enforced via conditional `Put`/`Delete`. Every item carries a `ttl`
+No `UpdateItem` calls anywhere - turn order and completion are derived by querying what rows exist,
+and every write is either a plain insert or a conditional `Put` (the conditional-put on the next
+`GUESS#<turn>` is what serializes concurrent co-op turn submissions). Every item carries a `ttl`
 (5 days from room creation) so abandoned/finished rooms clean themselves up automatically.
+
+**One deliberate gap:** joining checks "how many `PLAYER#` rows exist, reject if already 4" rather
+than claiming from a fixed pool of pre-allocated seats. DynamoDB has no primitive for "insert only
+if fewer than N items already exist" without a separately-maintained counter (which would need
+`UpdateItem`), so two brand-new players joining in the exact same instant when a room has one seat
+left could both pass the check and both get seated - a narrow, accepted race for a code shared
+between friends, not a guarantee this holds up under machine-speed concurrent joins.
+
+`player_id` is expected to be an opaque, client-generated identifier (e.g. a UUID persisted on
+device) - not a display name. It's the GSI1 partition key, so two different people both choosing
+"alice" would collide there; `display_name` is the separate, human-readable field for that.
 
 ## API
 

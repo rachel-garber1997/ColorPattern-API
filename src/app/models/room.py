@@ -44,7 +44,6 @@ class PlayerJoin(BaseModel):
 
 
 class Player(BaseModel):
-    slot: int
     player_id: str
     display_name: str
     joined_at: str

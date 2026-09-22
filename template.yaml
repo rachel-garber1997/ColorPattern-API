@@ -45,10 +45,10 @@ Parameters:
 
 Resources:
   # Single-table design: one partition per room (PK = ROOM#<code>), holding
-  # metadata/slots/players/guesses/results as distinct SK-prefixed item
-  # types. GSI1 is sparse - only PLAYER# items carry GSI1PK/GSI1SK - and
-  # exists solely so a device can look up every room a given playerId has
-  # joined, across the whole table, without a scan.
+  # metadata/players/guesses/results as distinct SK-prefixed item types.
+  # GSI1 is sparse - only PLAYER# items carry GSI1PK/GSI1SK - and exists
+  # solely so a device can look up every room a given playerId has joined,
+  # across the whole table, without a scan.
   RoomsTable:
     Type: AWS::DynamoDB::Table
     Properties:
