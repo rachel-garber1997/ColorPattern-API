@@ -1,0 +1,13 @@
+{
+  "version": "2.0",
+  "routeKey": "POST /rooms",
+  "rawPath": "/rooms",
+  "rawQueryString": "",
+  "headers": { "content-type": "application/json" },
+  "requestContext": {
+    "stage": "$default",
+    "http": { "method": "POST", "path": "/rooms" }
+  },
+  "isBase64Encoded": false,
+  "body": "{\"mode\": \"competitive\", \"sequence_length\": 4, \"color_pool_size\": 6}"
+}

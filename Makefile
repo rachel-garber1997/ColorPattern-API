@@ -43,7 +43,7 @@ local: build
 	sam local start-api --env-vars env.local.json
 
 invoke: build
-	sam local invoke ApiFunction --event events/create_pattern.json --env-vars env.local.json
+	sam local invoke ApiFunction --event events/create_room.json --env-vars env.local.json
 
 deploy-guided: build
 	sam deploy --guided

@@ -7,14 +7,22 @@ from aws_lambda_powertools import Logger, Tracer
 from aws_lambda_powertools.event_handler import APIGatewayHttpResolver, Response, content_types
 from aws_lambda_powertools.utilities.typing import LambdaContext
 
-from app.exceptions import PatternNotFoundError
-from app.handlers.patterns import router as patterns_router
+from app.exceptions import (
+    DomainError,
+    GameAlreadyCompleteError,
+    NotYourTurnError,
+    PlayerNotInRoomError,
+    RoomFullError,
+    RoomNotFoundError,
+    RoomNotReadyError,
+)
+from app.handlers.rooms import router as rooms_router
 
 logger = Logger()
 tracer = Tracer()
 
 app = APIGatewayHttpResolver()
-app.include_router(patterns_router)
+app.include_router(rooms_router)
 
 
 @app.get("/health")
@@ -28,13 +36,29 @@ def health():
     }
 
 
-@app.exception_handler(PatternNotFoundError)
-def handle_pattern_not_found(ex: PatternNotFoundError) -> Response:
+def _error_response(status_code: int, ex: Exception) -> Response:
     return Response(
-        status_code=404,
+        status_code=status_code,
         content_type=content_types.APPLICATION_JSON,
         body=json.dumps({"message": str(ex)}),
     )
+
+
+@app.exception_handler(RoomNotFoundError)
+def handle_room_not_found(ex: RoomNotFoundError) -> Response:
+    return _error_response(404, ex)
+
+
+@app.exception_handler(PlayerNotInRoomError)
+def handle_player_not_in_room(ex: PlayerNotInRoomError) -> Response:
+    return _error_response(403, ex)
+
+
+@app.exception_handler(
+    [RoomFullError, RoomNotReadyError, NotYourTurnError, GameAlreadyCompleteError]
+)
+def handle_conflict(ex: DomainError) -> Response:
+    return _error_response(409, ex)
 
 
 @logger.inject_lambda_context(log_event=True)

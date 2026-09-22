@@ -1,0 +1,14 @@
+{
+  "version": "2.0",
+  "routeKey": "GET /rooms/{code}",
+  "rawPath": "/rooms/EXAMPL",
+  "rawQueryString": "",
+  "headers": {},
+  "pathParameters": { "code": "EXAMPL" },
+  "requestContext": {
+    "stage": "$default",
+    "http": { "method": "GET", "path": "/rooms/EXAMPL" }
+  },
+  "isBase64Encoded": false,
+  "body": null
+}

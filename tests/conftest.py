@@ -1,8 +1,8 @@
 import os
 
-# Must be set before any `app.*` module is imported: app.handlers.patterns reads
+# Must be set before any `app.*` module is imported: app.handlers.rooms reads
 # TABLE_NAME at import time to build its repository singleton.
-os.environ.setdefault("TABLE_NAME", "patterns-test-table")
+os.environ.setdefault("TABLE_NAME", "rooms-test-table")
 os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 os.environ.setdefault("AWS_ACCESS_KEY_ID", "testing")
 os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "testing")
@@ -13,7 +13,7 @@ import boto3  # noqa: E402
 import pytest  # noqa: E402
 from moto import mock_aws  # noqa: E402
 
-from app.repository.patterns_repository import PatternsRepository  # noqa: E402
+from app.repository.rooms_repository import RoomsRepository  # noqa: E402
 
 
 class FakeLambdaContext:
@@ -34,15 +34,31 @@ def dynamodb_resource():
         resource = boto3.resource("dynamodb", region_name=os.environ["AWS_DEFAULT_REGION"])
         resource.create_table(
             TableName=os.environ["TABLE_NAME"],
-            KeySchema=[{"AttributeName": "id", "KeyType": "HASH"}],
-            AttributeDefinitions=[{"AttributeName": "id", "AttributeType": "S"}],
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+                {"AttributeName": "GSI1PK", "AttributeType": "S"},
+                {"AttributeName": "GSI1SK", "AttributeType": "S"},
+            ],
+            GlobalSecondaryIndexes=[
+                {
+                    "IndexName": "GSI1",
+                    "KeySchema": [
+                        {"AttributeName": "GSI1PK", "KeyType": "HASH"},
+                        {"AttributeName": "GSI1SK", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                }
+            ],
             BillingMode="PAY_PER_REQUEST",
         )
         yield resource
 
 
 @pytest.fixture
-def repository(dynamodb_resource) -> PatternsRepository:
-    return PatternsRepository(
-        table_name=os.environ["TABLE_NAME"], dynamodb_resource=dynamodb_resource
-    )
+def repository(dynamodb_resource) -> RoomsRepository:
+    return RoomsRepository(table_name=os.environ["TABLE_NAME"], dynamodb_resource=dynamodb_resource)

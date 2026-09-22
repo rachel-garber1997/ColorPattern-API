@@ -14,7 +14,7 @@ Globals:
     Environment:
       Variables:
         POWERTOOLS_LOG_LEVEL: INFO
-        TABLE_NAME: !Ref PatternsTable
+        TABLE_NAME: !Ref RoomsTable
         STAGE: !Ref Stage
         APP_VERSION: !Ref Version
         # Empty in every deployed environment; `sam local` overrides this via
@@ -44,17 +44,42 @@ Parameters:
     NoEcho: true
 
 Resources:
-  PatternsTable:
+  # Single-table design: one partition per room (PK = ROOM#<code>), holding
+  # metadata/slots/players/guesses/results as distinct SK-prefixed item
+  # types. GSI1 is sparse - only PLAYER# items carry GSI1PK/GSI1SK - and
+  # exists solely so a device can look up every room a given playerId has
+  # joined, across the whole table, without a scan.
+  RoomsTable:
     Type: AWS::DynamoDB::Table
     Properties:
       TableName: !Sub "color-pattern-${Stage}"
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
-        - AttributeName: id
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
           AttributeType: S
       KeySchema:
-        - AttributeName: id
+        - AttributeName: PK
           KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
@@ -122,7 +147,7 @@ Resources:
       Description: Handles all routes for the color-pattern API
       Policies:
         - DynamoDBCrudPolicy:
-            TableName: !Ref PatternsTable
+            TableName: !Ref RoomsTable
       Events:
         ProxyApi:
           Type: HttpApi
@@ -156,8 +181,8 @@ Outputs:
     Description: Base URL for the HTTP API
     Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
   TableName:
-    Description: DynamoDB table backing the Patterns resource
-    Value: !Ref PatternsTable
+    Description: DynamoDB table backing rooms/players/guesses (single-table design)
+    Value: !Ref RoomsTable
   ApiFunctionName:
     Value: !Ref ApiFunction
   AuthorizerFunctionName:

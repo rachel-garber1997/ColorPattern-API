@@ -1,0 +1,37 @@
+meta {
+  name: Submit Guess
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/rooms/{{roomCode}}/guesses
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "player_id": "{{playerId}}",
+    "sequence": [1, 2, 3, 4]
+  }
+}
+
+script:pre-request {
+  if (!bru.getVar("roomCode")) {
+    throw new Error('roomCode is not set - run "Create Room" first.');
+  }
+  if (!bru.getVar("playerId")) {
+    throw new Error('playerId is not set - run "Join Room" first.');
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201) {
+    console.log("colors_correct=" + res.getBody().colors_correct + " correct_spot=" + res.getBody().correct_spot);
+  }
+}

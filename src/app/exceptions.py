@@ -2,7 +2,38 @@ class DomainError(Exception):
     """Base class for errors raised by the domain/repository layer."""
 
 
-class PatternNotFoundError(DomainError):
-    def __init__(self, pattern_id: str):
-        self.pattern_id = pattern_id
-        super().__init__(f"Pattern '{pattern_id}' not found")
+class RoomNotFoundError(DomainError):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(f"Room '{code}' not found")
+
+
+class RoomFullError(DomainError):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(f"Room '{code}' is full")
+
+
+class RoomNotReadyError(DomainError):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(f"Room '{code}' is still waiting for players to join")
+
+
+class PlayerNotInRoomError(DomainError):
+    def __init__(self, code: str, player_id: str):
+        self.code = code
+        self.player_id = player_id
+        super().__init__(f"Player '{player_id}' has not joined room '{code}'")
+
+
+class NotYourTurnError(DomainError):
+    def __init__(self, code: str, player_id: str):
+        self.code = code
+        self.player_id = player_id
+        super().__init__(f"It is not player '{player_id}''s turn in room '{code}'")
+
+
+class GameAlreadyCompleteError(DomainError):
+    def __init__(self, message: str):
+        super().__init__(message)

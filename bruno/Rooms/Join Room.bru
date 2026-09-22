@@ -1,0 +1,33 @@
+meta {
+  name: Join Room
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/rooms/{{roomCode}}/players
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "player_id": "{{playerId}}",
+    "display_name": "Alice"
+  }
+}
+
+script:pre-request {
+  if (!bru.getVar("roomCode")) {
+    throw new Error('roomCode is not set - run "Create Room" first.');
+  }
+  // Only generate one if this collection run hasn't picked one yet, so
+  // re-running "Join Room" re-joins the same seat instead of a new one.
+  if (!bru.getVar("playerId")) {
+    bru.setVar("playerId", "player-" + Math.random().toString(36).slice(2, 10));
+  }
+}

@@ -1,0 +1,17 @@
+meta {
+  name: Get Room
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/rooms/{{roomCode}}
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  if (!bru.getVar("roomCode")) {
+    throw new Error('roomCode is not set - run "Create Room" first.');
+  }
+}

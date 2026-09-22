@@ -1,9 +1,14 @@
 # color-pattern API
 
-**Early scaffold.** The real data model/endpoints haven't been designed yet - this ships a
-placeholder `Pattern` CRUD resource purely to prove the DynamoDB connection and deploy pipeline
-end-to-end. Expect `src/app/models/pattern.py`, `patterns_repository.py`, and `handlers/patterns.py`
-to be replaced once the actual domain is designed (see "Extending with a new resource" below).
+A Mastermind-style multiplayer guessing game. No accounts, no login - players join an ephemeral
+"room" via a 6-character code and play anonymously (device-generated `player_id`). Two modes:
+
+- **competitive** - one hidden answer, up to 4 players each guess independently (their own pace,
+  fully async), ranked by fewest guesses to solve.
+- **coop** - one hidden answer, one shared sequence of guesses, players take turns.
+
+Rooms are short-lived (5-day TTL) - nothing here is meant to be a permanent record. If a room
+expires before everyone finishes, it just disappears; no historical data is kept.
 
 ## Stack
 
@@ -11,7 +16,7 @@ to be replaced once the actual domain is designed (see "Extending with a new res
 - **API Gateway HTTP API** — single `ANY /{proxy+}` route into one Lambda function
 - **AWS Lambda Powertools** — request routing (`Router`), structured logging, tracing
 - **Pydantic v2** — request validation and response models
-- **DynamoDB** — single table, on-demand billing, partition key `id`
+- **DynamoDB** — single table, single-table design (see "Data model" below), on-demand billing
 - **A Lambda authorizer checking a shared-secret `x-api-key` header** (see "Authentication" below —
   this is *not* Cognito, there's no per-user identity in this API at all)
 - **pytest + moto** — unit tests against a mocked DynamoDB, no AWS account needed
@@ -21,24 +26,27 @@ to be replaced once the actual domain is designed (see "Extending with a new res
 ```
 template.yaml           SAM/CloudFormation template
 samconfig.toml          Saved SAM CLI deploy parameters (dev + prod stacks)
+iam/                     The color-pattern-cli IAM policy (see "AWS setup")
+bruno/                   Bruno collection for manual API testing (dev + prod environments)
 src/
   requirements.txt      Runtime dependencies bundled into the Lambda package
   app/
     main.py             API Lambda entrypoint: wires the router, logging, tracing,
                          global exception handling
     authorizer.py        Auth Lambda entrypoint: checks x-api-key against ApiKeyValue
-    exceptions.py        Domain-level exceptions (e.g. PatternNotFoundError)
+    exceptions.py        Domain-level exceptions (RoomNotFoundError, NotYourTurnError, etc.)
     handlers/
-      patterns.py         Route handlers for /patterns (placeholder CRUD resource)
+      rooms.py            Route handlers for /rooms
     models/
-      pattern.py          Pydantic request/response models
+      room.py             Pydantic request/response models
     repository/
-      patterns_repository.py  DynamoDB access, isolated from HTTP concerns
+      rooms_repository.py  All DynamoDB access - room creation, joining, guessing
     utils/
-      pagination.py       Opaque next_token encode/decode helpers
+      scoring.py           Pure function: scores a guess against the answer
+      room_codes.py         Random 6-character room code generator
 tests/
   conftest.py             Shared fixtures (moto-backed DynamoDB table)
-  unit/                   Repository, handler, and authorizer tests
+  unit/                   Scoring, repository, handler, and authorizer tests
 events/                   Sample events for `sam local invoke`
 ```
 
@@ -61,25 +69,31 @@ make format    # ruff format
 ### Running the full API locally (Docker, no AWS account needed)
 
 By default the app talks to real AWS DynamoDB. For a fully offline loop, `DYNAMODB_ENDPOINT_URL`
-(read in `src/app/handlers/patterns.py`) redirects it to **DynamoDB Local** instead — a Docker
+(read in `src/app/handlers/rooms.py`) redirects it to **DynamoDB Local** instead — a Docker
 container that emulates DynamoDB. `env.local.json` sets that (and a fixed local API key) only for
 `sam local` runs; deployed environments never set `DYNAMODB_ENDPOINT_URL`.
 
 ```bash
 make local-db        # starts DynamoDB Local in Docker (docker-compose.yml), on :8000
-make local-db-init   # creates the "color-pattern-local" table (safe to re-run)
+make local-db-init   # creates the "color-pattern-local" table + GSI1 (safe to re-run)
 make local           # builds with --use-container and starts the API on :3000
 ```
 
 Leave that running, then in another terminal:
 
 ```bash
-curl -s -X POST http://127.0.0.1:3000/patterns \
+curl -s -X POST http://127.0.0.1:3000/rooms \
   -H "Content-Type: application/json" -H "x-api-key: local-dev-key" \
-  -d '{"name": "Widget", "description": "A small widget"}'
+  -d '{"mode": "competitive", "sequence_length": 4, "color_pool_size": 6}'
 
-curl -s http://127.0.0.1:3000/patterns -H "x-api-key: local-dev-key"
+curl -s -X POST http://127.0.0.1:3000/rooms/<code>/players \
+  -H "Content-Type: application/json" -H "x-api-key: local-dev-key" \
+  -d '{"player_id": "alice", "display_name": "Alice"}'
+
+curl -s http://127.0.0.1:3000/rooms/<code> -H "x-api-key: local-dev-key"
 ```
+
+Or use the [Bruno collection](bruno/) — it has requests for the full create/join/guess flow.
 
 **Note:** `sam local start-api` doesn't invoke Lambda authorizers at all — it's a known SAM CLI
 limitation, not a bug here. Locally, `x-api-key` is accepted but not actually checked; the header
@@ -122,16 +136,35 @@ aws cloudformation describe-stacks --profile color-pattern \
   --stack-name color-pattern-api --query "Stacks[0].Outputs"
 ```
 
+## Data model
+
+Single DynamoDB table, single-table design: one partition per room (`PK = ROOM#<code>`), item type
+distinguished by `SK` prefix. See the "Extending with a new resource" section of prior design notes
+for the full rationale; in short:
+
+| Item | SK | Notes |
+|---|---|---|
+| Room metadata | `METADATA` | mode, sequence_length, color_pool_size, the hidden answer, seed guesses (competitive), ttl |
+| Slot | `SLOT#1`..`SLOT#4` | consumed atomically on join (`TransactWriteItems`: delete the slot + put the player) |
+| Player | `PLAYER#<slot>#<playerId>` | also carries `GSI1PK`/`GSI1SK` (sparse index by playerId - not yet wired to an endpoint) |
+| Guess (coop) | `GUESS#<turn>` | one shared sequence; a conditional put on the turn number serializes concurrent submissions |
+| Guess (competitive) | `GUESS#<playerId>#<turn>` | independent per player, no contention |
+| Result (competitive) | `RESULT#<playerId>` | guess_count, solved_at - one per player who finishes |
+| Solved (coop) | `SOLVED` | written once, the moment the shared guess matches |
+
+No `UpdateItem` calls anywhere - room capacity, turn order, and completion are all either derived
+by querying what rows exist, or enforced via conditional `Put`/`Delete`. Every item carries a `ttl`
+(5 days from room creation) so abandoned/finished rooms clean themselves up automatically.
+
 ## API
 
-| Method | Path             | Auth required | Description                            |
-|--------|------------------|----------------|-----------------------------------------|
-| GET    | `/health`        | No             | Liveness + what's actually deployed     |
-| POST   | `/patterns`      | Yes            | Create a pattern (placeholder resource) |
-| GET    | `/patterns`      | Yes            | List patterns (`?limit=&next_token=`)   |
-| GET    | `/patterns/{id}` | Yes            | Get a single pattern                    |
-| PUT    | `/patterns/{id}` | Yes            | Partially update a pattern              |
-| DELETE | `/patterns/{id}` | Yes            | Delete a pattern                        |
+| Method | Path                  | Auth | Description                                                         |
+|--------|-----------------------|------|-----------------------------------------------------------------------|
+| GET    | `/health`             | No   | Liveness + what's actually deployed                                   |
+| POST   | `/rooms`               | Yes  | Create a room (`mode`, `sequence_length`, `color_pool_size`)          |
+| GET    | `/rooms/{code}`        | Yes  | Full room state - players, guesses so far, whose turn, is it complete |
+| POST   | `/rooms/{code}/players`| Yes  | Join a room (`player_id`, `display_name`) - claims the next open slot |
+| POST   | `/rooms/{code}/guesses`| Yes  | Submit a guess (`player_id`, `sequence`) - returns colors_correct/correct_spot |
 
 ```bash
 curl "$API_URL/health"
@@ -143,21 +176,45 @@ curl "$API_URL/health"
 unauthenticated, since monitoring/uptime tools and deploy scripts shouldn't need credentials just
 to check liveness.
 
-Example authenticated calls:
+Example flow:
 
 ```bash
-curl -X POST "$API_URL/patterns" -H "x-api-key: $API_KEY" -d '{"name": "Widget"}'
-curl "$API_URL/patterns" -H "x-api-key: $API_KEY"
-curl "$API_URL/patterns/<id>" -H "x-api-key: $API_KEY"
+# 1. Create a room
+curl -X POST "$API_URL/rooms" -H "x-api-key: $API_KEY" \
+  -d '{"mode": "competitive", "sequence_length": 4, "color_pool_size": 6}'
+# => {"code": "F3K9QX", "seed_guesses": [...], ...}
+
+# 2. Join it
+curl -X POST "$API_URL/rooms/F3K9QX/players" -H "x-api-key: $API_KEY" \
+  -d '{"player_id": "alice-device-uuid", "display_name": "Alice"}'
+
+# 3. Guess
+curl -X POST "$API_URL/rooms/F3K9QX/guesses" -H "x-api-key: $API_KEY" \
+  -d '{"player_id": "alice-device-uuid", "sequence": [1, 2, 3, 4]}'
+# => {"turn": 1, "colors_correct": 2, "correct_spot": 1, ...}
+
+# 4. Check room state any time
+curl "$API_URL/rooms/F3K9QX" -H "x-api-key: $API_KEY"
 ```
+
+**Scoring rule** (`src/app/utils/scoring.py`): `correct_spot` counts exact index matches;
+`colors_correct` is a multiset intersection between the guess and the answer, so duplicate values
+only count as many times as they actually appear in the answer - not just "is this value present
+anywhere." `colors_correct` always includes the `correct_spot` matches (it's not a separate "wrong
+spot" count).
+
+**Errors** map to: `404` room not found, `403` you haven't joined this room, `409` room full / not
+your turn / room not full yet (coop) / you or the room already finished, `400` bad request body or
+a guess that doesn't match the room's `sequence_length`/`color_pool_size`.
 
 ## Authentication
 
 Every route except `GET /health` is behind a Lambda authorizer (`src/app/authorizer.py`,
 `template.yaml`'s `HttpApi.Auth`) that checks the `x-api-key` header against the value deployed as
 `ApiKeyValue` for that stage. This is a **shared secret, not per-user identity** — there is no
-Cognito, no login, no concept of "which user" made a request anywhere in this API. It exists only
-to keep the API from being wide open to random internet traffic.
+Cognito, no login, no concept of "which user" made a request anywhere in this API (the `player_id`
+in request bodies is just an opaque, client-generated, anonymous identifier). It exists only to
+keep the API from being wide open to random internet traffic.
 
 **Why a Lambda authorizer and not a "real" API Gateway API key/usage plan:** usage plans and API
 keys are a REST API (v1) feature and API Gateway does not support them on HTTP APIs (v2), which
@@ -171,18 +228,19 @@ for how this differs when running under `sam local`.
 ## Extending with a new resource
 
 1. Add a Pydantic model in `src/app/models/`.
-2. Add a repository in `src/app/repository/` (copy `patterns_repository.py` as a starting point).
+2. Add a repository in `src/app/repository/` (copy `rooms_repository.py` as a starting point).
 3. Add a `Router` in `src/app/handlers/` with your routes.
 4. Register it in `src/app/main.py` via `app.include_router(...)`.
 5. Add a DynamoDB table (or GSI) for it in `template.yaml`, and grant the function
    a `DynamoDBCrudPolicy` for it.
-6. Add tests under `tests/unit/`, following the existing `patterns` tests as a template.
+6. Add tests under `tests/unit/`, following the existing `rooms` tests as a template.
 
-## Notes / things to harden before production
+## Notes / possible follow-ups
 
-- `list_patterns` uses a DynamoDB `Scan`, which is fine for a boilerplate/small table but doesn't
-  scale — switch to `Query` against a GSI once you have real access patterns.
-- The `Pattern` model/`/patterns` routes are a placeholder to prove the DB connection works — the
-  real data model still needs to be designed.
+- **"List my games"**: `GSI1` (playerId → rooms joined) is already populated on every `PLAYER#`
+  item but has no endpoint yet - a `GET /players/{playerId}/rooms`-style route would just be a
+  `Query` on that index.
+- **Abandoned rooms**: if a competitive room never fills or a player never finishes, the room just
+  expires via TTL - there's no "declare a winner from partial results" logic, by design.
 - `boto3` isn't pinned in `src/requirements.txt` because the Lambda Python runtime already
   provides it; pin it there if you need a specific version.
