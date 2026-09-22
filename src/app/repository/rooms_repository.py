@@ -11,8 +11,10 @@ from botocore.exceptions import ClientError
 from app.exceptions import (
     GameAlreadyCompleteError,
     GuessLimitReachedError,
+    NotRoomCreatorError,
     NotYourTurnError,
     PlayerNotInRoomError,
+    RoomAlreadyStartedError,
     RoomFullError,
     RoomNotFoundError,
     RoomNotReadyError,
@@ -93,6 +95,8 @@ class RoomsRepository:
         color_pool_size: int,
         allow_repeats: bool,
         max_guesses: int,
+        creator_player_id: str,
+        creator_display_name: str,
     ) -> Room:
         answer = _random_sequence(sequence_length, color_pool_size, allow_repeats)
         seed_guesses = []
@@ -106,14 +110,16 @@ class RoomsRepository:
 
         for _ in range(CODE_GENERATION_ATTEMPTS):
             code = generate_room_code()
+            pk = f"ROOM#{code}"
             metadata_item = {
-                "PK": f"ROOM#{code}",
+                "PK": pk,
                 "SK": "METADATA",
                 "mode": mode.value,
                 "sequence_length": sequence_length,
                 "color_pool_size": color_pool_size,
                 "allow_repeats": allow_repeats,
                 "max_guesses": max_guesses,
+                "created_by": creator_player_id,
                 "answer": answer,
                 "seed_guesses": [g.model_dump() for g in seed_guesses],
                 "created_at": now,
@@ -128,6 +134,21 @@ class RoomsRepository:
                     continue  # room code collision - try another one
                 raise
             else:
+                # Auto-join the creator as the room's first player - a fresh
+                # partition, so no idempotency/collision handling is needed
+                # here the way join_room needs it for arbitrary later joins.
+                self._table.put_item(
+                    Item={
+                        "PK": pk,
+                        "SK": f"PLAYER#{creator_player_id}",
+                        "player_id": creator_player_id,
+                        "display_name": creator_display_name,
+                        "joined_at": now,
+                        "ttl": ttl,
+                        "GSI1PK": creator_player_id,
+                        "GSI1SK": now,
+                    }
+                )
                 return Room(
                     code=code,
                     mode=mode,
@@ -135,6 +156,7 @@ class RoomsRepository:
                     color_pool_size=color_pool_size,
                     allow_repeats=allow_repeats,
                     max_guesses=max_guesses,
+                    created_by=creator_player_id,
                     seed_guesses=seed_guesses,
                     created_at=now,
                 )
@@ -161,6 +183,9 @@ class RoomsRepository:
         if metadata is None:
             raise RoomNotFoundError(code)
         ttl = int(metadata["ttl"])
+
+        if self._table.get_item(Key={"PK": pk, "SK": "STARTED"}).get("Item") is not None:
+            raise RoomAlreadyStartedError(code)
 
         current_players = self._table.query(
             KeyConditionExpression=Key("PK").eq(pk) & Key("SK").begins_with("PLAYER#"),
@@ -205,6 +230,33 @@ class RoomsRepository:
             raise
 
         return Player(player_id=player_id, display_name=display_name, joined_at=now)
+
+    # --- starting -------------------------------------------------------
+
+    def start_room(self, code: str, player_id: str) -> RoomState:
+        pk = f"ROOM#{code}"
+        metadata = self._table.get_item(Key={"PK": pk, "SK": "METADATA"}).get("Item")
+        if metadata is None:
+            raise RoomNotFoundError(code)
+        if metadata["created_by"] != player_id:
+            raise NotRoomCreatorError(code, player_id)
+
+        started_item = {
+            "PK": pk,
+            "SK": "STARTED",
+            "started_at": _now_iso(),
+            "started_by": player_id,
+            "ttl": int(metadata["ttl"]),
+        }
+        try:
+            self._table.put_item(Item=started_item, ConditionExpression="attribute_not_exists(PK)")
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            # Already started (the creator-only check above means this can
+            # only be the same creator re-triggering start) - idempotent.
+
+        return self.get_room(code)
 
     # --- reading ----------------------------------------------------------
 
@@ -255,6 +307,7 @@ class RoomsRepository:
         ]
         is_solved = any(i["SK"] == "SOLVED" for i in items)
         is_full = len(players) >= MAX_PLAYERS
+        started_item = next((i for i in items if i["SK"] == "STARTED"), None)
 
         if mode == GameMode.COMPETITIVE:
             solved = None
@@ -275,11 +328,14 @@ class RoomsRepository:
             color_pool_size=int(metadata["color_pool_size"]),
             allow_repeats=bool(metadata["allow_repeats"]),
             max_guesses=int(metadata["max_guesses"]),
+            created_by=metadata["created_by"],
             seed_guesses=[SeedGuess(**g) for g in metadata.get("seed_guesses", [])],
             created_at=metadata["created_at"],
             players=players,
             open_slots=MAX_PLAYERS - len(players),
             is_full=is_full,
+            started=started_item is not None,
+            started_at=started_item["started_at"] if started_item else None,
             guesses=guesses,
             results=results,
             solved=solved,

@@ -21,6 +21,10 @@ class RoomCreate(BaseModel):
     # unlimited for how this game is actually played, just a ceiling on how
     # many guess rows one player/room can write.
     max_guesses: int = Field(default=10, ge=1, le=50)
+    # The creator, auto-joined as the room's first player. Recorded as
+    # created_by so only they can later start the game.
+    player_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    display_name: str = Field(..., min_length=1, max_length=40)
 
     @model_validator(mode="after")
     def _check_repeats_are_possible(self) -> RoomCreate:
@@ -47,6 +51,7 @@ class Room(BaseModel):
     color_pool_size: int
     allow_repeats: bool
     max_guesses: int
+    created_by: str
     seed_guesses: list[SeedGuess] = Field(default_factory=list)
     created_at: str
 
@@ -63,6 +68,12 @@ class Player(BaseModel):
     player_id: str
     display_name: str
     joined_at: str
+
+
+class RoomStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    player_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class GuessSubmit(BaseModel):
@@ -99,11 +110,14 @@ class RoomState(BaseModel):
     color_pool_size: int
     allow_repeats: bool
     max_guesses: int
+    created_by: str
     seed_guesses: list[SeedGuess]
     created_at: str
     players: list[Player]
     open_slots: int
     is_full: bool
+    started: bool
+    started_at: str | None = None
     guesses: list[Guess]
     results: list[PlayerResult] = Field(default_factory=list)  # competitive only
     solved: bool | None = None  # co-op only

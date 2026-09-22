@@ -14,6 +14,19 @@ class RoomFullError(DomainError):
         super().__init__(f"Room '{code}' is full")
 
 
+class RoomAlreadyStartedError(DomainError):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(f"Room '{code}' has already started and is no longer joinable")
+
+
+class NotRoomCreatorError(DomainError):
+    def __init__(self, code: str, player_id: str):
+        self.code = code
+        self.player_id = player_id
+        super().__init__(f"Player '{player_id}' did not create room '{code}' and cannot start it")
+
+
 class RoomNotReadyError(DomainError):
     def __init__(self, code: str):
         self.code = code

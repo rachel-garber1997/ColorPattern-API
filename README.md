@@ -84,7 +84,8 @@ Leave that running, then in another terminal:
 ```bash
 curl -s -X POST http://127.0.0.1:3000/rooms \
   -H "Content-Type: application/json" -H "x-api-key: local-dev-key" \
-  -d '{"mode": "competitive", "sequence_length": 4, "color_pool_size": 6}'
+  -d '{"mode": "competitive", "sequence_length": 4, "color_pool_size": 6, "player_id": "host", "display_name": "Host"}'
+# the creator (player_id/display_name above) is auto-joined as the room's first player
 
 curl -s -X POST http://127.0.0.1:3000/rooms/<code>/players \
   -H "Content-Type: application/json" -H "x-api-key: local-dev-key" \
@@ -144,8 +145,9 @@ for the full rationale; in short:
 
 | Item | SK | Notes |
 |---|---|---|
-| Room metadata | `METADATA` | mode, sequence_length, color_pool_size, allow_repeats, max_guesses, the hidden answer, seed guesses (competitive), ttl |
+| Room metadata | `METADATA` | mode, sequence_length, color_pool_size, allow_repeats, max_guesses, created_by, the hidden answer, seed guesses (competitive), ttl |
 | Player | `PLAYER#<playerId>` | also carries `GSI1PK`/`GSI1SK` (sparse index by playerId - not yet wired to an endpoint) |
+| Started | `STARTED` | written once, when the creator starts the game - blocks any further joins |
 | Guess (coop) | `GUESS#<turn>` | one shared sequence; a conditional put on the turn number serializes concurrent submissions |
 | Guess (competitive) | `GUESS#<playerId>#<turn>` | independent per player, no contention |
 | Result (competitive) | `RESULT#<playerId>` | guess_count, solved_at - one per player who finishes |
@@ -179,14 +181,24 @@ one).
 (competitive) or the room (co-op) has used it up, further guesses are rejected with `409` rather
 than silently writing more rows. It doesn't mark anyone as "lost" or affect `is_complete`.
 
+**Creator / starting:** `POST /rooms` requires `player_id`/`display_name` for the creator, who is
+auto-joined as the room's first player and recorded as `created_by`. Only that player can call
+`POST /rooms/{code}/start` (`403` for anyone else); once started, `join_room` rejects any *new*
+player with `409`, even if seats remain open - `is_full` and `started` are independent, and a host
+can start a room that never filled up. Rejoining as someone who was already a member before the
+room started still works (that's just confirming existing membership, not letting someone new in).
+Starting has no effect on gameplay readiness - co-op still separately requires the room to be full
+(`RoomNotReadyError`) before anyone can guess; "started" and "full" aren't currently tied together.
+
 ## API
 
 | Method | Path                  | Auth | Description                                                         |
 |--------|-----------------------|------|-----------------------------------------------------------------------|
 | GET    | `/health`             | No   | Liveness + what's actually deployed                                   |
-| POST   | `/rooms`               | Yes  | Create a room (`mode`, `sequence_length`, `color_pool_size`, `allow_repeats`, `max_guesses`) |
-| GET    | `/rooms/{code}`        | Yes  | Full room state - players, guesses so far, whose turn, is it complete |
-| POST   | `/rooms/{code}/players`| Yes  | Join a room (`player_id`, `display_name`) - claims the next open slot |
+| POST   | `/rooms`               | Yes  | Create a room (`mode`, `sequence_length`, `color_pool_size`, `allow_repeats`, `max_guesses`, `player_id`, `display_name`) - the creator is auto-joined |
+| GET    | `/rooms/{code}`        | Yes  | Full room state - players, guesses so far, whose turn, started, is it complete |
+| POST   | `/rooms/{code}/players`| Yes  | Join a room (`player_id`, `display_name`) - `409` once full or started |
+| POST   | `/rooms/{code}/start`  | Yes  | Creator-only (`player_id`): blocks further joins, returns full room state |
 | POST   | `/rooms/{code}/guesses`| Yes  | Submit a guess (`player_id`, `sequence`) - returns colors_correct/correct_spot |
 
 ```bash
@@ -202,16 +214,21 @@ to check liveness.
 Example flow:
 
 ```bash
-# 1. Create a room
+# 1. Create a room (the creator is auto-joined as its first player)
 curl -X POST "$API_URL/rooms" -H "x-api-key: $API_KEY" \
-  -d '{"mode": "competitive", "sequence_length": 4, "color_pool_size": 6}'
-# => {"code": "F3K9QX", "seed_guesses": [...], ...}
+  -d '{"mode": "competitive", "sequence_length": 4, "color_pool_size": 6, "player_id": "host-device-uuid", "display_name": "Host"}'
+# => {"code": "F3K9QX", "created_by": "host-device-uuid", "seed_guesses": [...], ...}
 
-# 2. Join it
+# 2. Someone else joins it
 curl -X POST "$API_URL/rooms/F3K9QX/players" -H "x-api-key: $API_KEY" \
   -d '{"player_id": "alice-device-uuid", "display_name": "Alice"}'
 
-# 3. Guess
+# 3. The creator starts the game - no one new can join after this
+curl -X POST "$API_URL/rooms/F3K9QX/start" -H "x-api-key: $API_KEY" \
+  -d '{"player_id": "host-device-uuid"}'
+# => {"started": true, "started_at": "...", ...}
+
+# 4. Guess
 curl -X POST "$API_URL/rooms/F3K9QX/guesses" -H "x-api-key: $API_KEY" \
   -d '{"player_id": "alice-device-uuid", "sequence": [1, 2, 3, 4]}'
 # => {"turn": 1, "colors_correct": 2, "correct_spot": 1, ...}
@@ -226,9 +243,10 @@ only count as many times as they actually appear in the answer - not just "is th
 anywhere." `colors_correct` always includes the `correct_spot` matches (it's not a separate "wrong
 spot" count).
 
-**Errors** map to: `404` room not found, `403` you haven't joined this room, `409` room full / not
-your turn / room not full yet (coop) / you or the room already finished, `400` bad request body or
-a guess that doesn't match the room's `sequence_length`/`color_pool_size`.
+**Errors** map to: `404` room not found, `403` you haven't joined this room (or you're not its
+creator, for `/start`), `409` room full / already started / not your turn / room not full yet
+(coop) / you, the player, or the room already finished or hit `max_guesses`, `400` bad request body
+or a guess that doesn't match the room's `sequence_length`/`color_pool_size`/`allow_repeats`.
 
 ## Authentication
 

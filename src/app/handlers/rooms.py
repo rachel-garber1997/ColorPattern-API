@@ -9,7 +9,7 @@ from aws_lambda_powertools.event_handler.api_gateway import Router
 from aws_lambda_powertools.event_handler.exceptions import BadRequestError
 from pydantic import ValidationError
 
-from app.models.room import GuessSubmit, PlayerJoin, RoomCreate
+from app.models.room import GuessSubmit, PlayerJoin, RoomCreate, RoomStart
 from app.repository.rooms_repository import RoomsRepository
 
 logger = Logger()
@@ -45,6 +45,8 @@ def create_room():
         color_pool_size=payload.color_pool_size,
         allow_repeats=payload.allow_repeats,
         max_guesses=payload.max_guesses,
+        creator_player_id=payload.player_id,
+        creator_display_name=payload.display_name,
     )
     return Response(
         status_code=201,
@@ -71,6 +73,16 @@ def join_room(code: str):
         content_type=content_types.APPLICATION_JSON,
         body=player.model_dump_json(),
     )
+
+
+@router.post("/rooms/<code>/start")
+def start_room(code: str):
+    try:
+        payload = RoomStart.model_validate(router.current_event.json_body)
+    except ValidationError as exc:
+        raise BadRequestError(str(exc)) from exc
+
+    return repository.start_room(code.upper(), payload.player_id).model_dump()
 
 
 @router.post("/rooms/<code>/guesses")

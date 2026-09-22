@@ -20,7 +20,17 @@ body:json {
     "sequence_length": 4,
     "color_pool_size": 6,
     "allow_repeats": true,
-    "max_guesses": 10
+    "max_guesses": 10,
+    "player_id": "{{hostPlayerId}}",
+    "display_name": "Host"
+  }
+}
+
+script:pre-request {
+  // The creator is auto-joined as the room's first player, and is the only
+  // one allowed to call "Start Room" later.
+  if (!bru.getVar("hostPlayerId")) {
+    bru.setVar("hostPlayerId", "host-" + Math.random().toString(36).slice(2, 10));
   }
 }
 

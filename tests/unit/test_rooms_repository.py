@@ -6,14 +6,40 @@ from pydantic import ValidationError
 from app.exceptions import (
     GameAlreadyCompleteError,
     GuessLimitReachedError,
+    NotRoomCreatorError,
     NotYourTurnError,
     PlayerNotInRoomError,
+    RoomAlreadyStartedError,
     RoomFullError,
     RoomNotFoundError,
     RoomNotReadyError,
 )
 from app.models.room import GameMode, RoomCreate
 from app.repository import rooms_repository as repo_module
+
+CREATOR_ID = "creator"
+CREATOR_NAME = "Creator"
+
+
+def _create_room(
+    repository,
+    mode: GameMode,
+    sequence_length: int = 4,
+    color_pool_size: int = 6,
+    allow_repeats: bool = True,
+    max_guesses: int = 10,
+):
+    """Create a room with a fixed creator identity, so tests can refer to
+    CREATOR_ID without threading it through every call site."""
+    return repository.create_room(
+        mode,
+        sequence_length,
+        color_pool_size,
+        allow_repeats=allow_repeats,
+        max_guesses=max_guesses,
+        creator_player_id=CREATOR_ID,
+        creator_display_name=CREATOR_NAME,
+    )
 
 
 def _room_answer(dynamodb_resource, code: str) -> list[int]:
@@ -30,22 +56,20 @@ def _shifted(sequence: list[int], color_pool_size: int) -> list[int]:
     return [(v % color_pool_size) + 1 for v in sequence]
 
 
-def _join_full_room(repository, code: str) -> None:
-    for i in range(4):
+def _fill_room(repository, code: str) -> None:
+    """Join enough additional players to reach MAX_PLAYERS, on top of the
+    creator who auto-joined at room creation. Join order ends up
+    [creator, player0, player1, player2]."""
+    for i in range(3):
         repository.join_room(code, f"player{i}", f"Player {i}")
 
 
 def test_create_room_competitive_has_seed_guesses(repository):
-    room = repository.create_room(
-        GameMode.COMPETITIVE,
-        sequence_length=4,
-        color_pool_size=6,
-        allow_repeats=True,
-        max_guesses=10,
-    )
+    room = _create_room(repository, GameMode.COMPETITIVE)
 
     assert len(room.code) == 6
     assert room.code == room.code.upper()
+    assert room.created_by == CREATOR_ID
     assert len(room.seed_guesses) == 4
     for seed in room.seed_guesses:
         assert len(seed.sequence) == 4
@@ -53,24 +77,34 @@ def test_create_room_competitive_has_seed_guesses(repository):
 
 
 def test_create_room_coop_has_no_seed_guesses(repository):
-    room = repository.create_room(GameMode.COOP, 4, 6, allow_repeats=True, max_guesses=10)
+    room = _create_room(repository, GameMode.COOP)
 
     assert room.seed_guesses == []
 
 
+def test_create_room_auto_joins_the_creator(repository):
+    room = _create_room(repository, GameMode.COOP)
+
+    state = repository.get_room(room.code)
+
+    assert len(state.players) == 1
+    assert state.players[0].player_id == CREATOR_ID
+    assert state.players[0].display_name == CREATOR_NAME
+
+
 def test_join_room_orders_players_by_join_time(repository):
-    room = repository.create_room(GameMode.COOP, 4, 6, allow_repeats=True, max_guesses=10)
+    room = _create_room(repository, GameMode.COOP)
 
     alice = repository.join_room(room.code, "alice", "Alice")
     bob = repository.join_room(room.code, "bob", "Bob")
 
     state = repository.get_room(room.code)
-    assert [p.player_id for p in state.players] == ["alice", "bob"]
+    assert [p.player_id for p in state.players] == [CREATOR_ID, "alice", "bob"]
     assert alice.joined_at <= bob.joined_at
 
 
 def test_join_room_is_idempotent_for_same_player(repository):
-    room = repository.create_room(GameMode.COOP, 4, 6, allow_repeats=True, max_guesses=10)
+    room = _create_room(repository, GameMode.COOP)
 
     first = repository.join_room(room.code, "alice", "Alice")
     second = repository.join_room(room.code, "alice", "Alice Again")
@@ -80,8 +114,8 @@ def test_join_room_is_idempotent_for_same_player(repository):
 
 
 def test_join_room_fails_when_full(repository):
-    room = repository.create_room(GameMode.COOP, 4, 6, allow_repeats=True, max_guesses=10)
-    _join_full_room(repository, room.code)
+    room = _create_room(repository, GameMode.COOP)
+    _fill_room(repository, room.code)
 
     with pytest.raises(RoomFullError):
         repository.join_room(room.code, "player5", "Player 5")
@@ -93,14 +127,14 @@ def test_join_unknown_room_raises(repository):
 
 
 def test_get_room_reflects_joined_players(repository):
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=True, max_guesses=10)
+    room = _create_room(repository, GameMode.COMPETITIVE)
     repository.join_room(room.code, "alice", "Alice")
 
     state = repository.get_room(room.code)
 
-    assert state.open_slots == 3
+    assert state.open_slots == 2
     assert state.is_full is False
-    assert len(state.players) == 1
+    assert len(state.players) == 2
     assert state.is_complete is False
 
 
@@ -110,11 +144,10 @@ def test_get_room_unknown_code_raises(repository):
 
 
 def test_competitive_guess_scores_match_seed_guess(repository):
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=True, max_guesses=10)
-    repository.join_room(room.code, "alice", "Alice")
+    room = _create_room(repository, GameMode.COMPETITIVE)
     seed = room.seed_guesses[0]
 
-    guess = repository.submit_guess(room.code, "alice", seed.sequence)
+    guess = repository.submit_guess(room.code, CREATOR_ID, seed.sequence)
 
     assert guess.turn == 1
     assert guess.colors_correct == seed.colors_correct
@@ -122,113 +155,107 @@ def test_competitive_guess_scores_match_seed_guess(repository):
 
 
 def test_competitive_turn_increments_per_player(repository, dynamodb_resource):
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=True, max_guesses=10)
-    repository.join_room(room.code, "alice", "Alice")
+    room = _create_room(repository, GameMode.COMPETITIVE)
     wrong = _shifted(_room_answer(dynamodb_resource, room.code), 6)
 
-    first = repository.submit_guess(room.code, "alice", wrong)
-    second = repository.submit_guess(room.code, "alice", wrong)
+    first = repository.submit_guess(room.code, CREATOR_ID, wrong)
+    second = repository.submit_guess(room.code, CREATOR_ID, wrong)
 
     assert first.turn == 1
     assert second.turn == 2
 
 
 def test_competitive_guess_creates_result_when_solved(repository, dynamodb_resource):
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=True, max_guesses=10)
-    repository.join_room(room.code, "alice", "Alice")
+    room = _create_room(repository, GameMode.COMPETITIVE)
     answer = _room_answer(dynamodb_resource, room.code)
 
-    guess = repository.submit_guess(room.code, "alice", answer)
+    guess = repository.submit_guess(room.code, CREATOR_ID, answer)
 
     assert guess.colors_correct == 4
     assert guess.correct_spot == 4
     state = repository.get_room(room.code)
     assert len(state.results) == 1
-    assert state.results[0].player_id == "alice"
+    assert state.results[0].player_id == CREATOR_ID
     assert state.results[0].guess_count == 1
 
 
 def test_competitive_guess_after_solved_raises(repository, dynamodb_resource):
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=True, max_guesses=10)
-    repository.join_room(room.code, "alice", "Alice")
+    room = _create_room(repository, GameMode.COMPETITIVE)
     answer = _room_answer(dynamodb_resource, room.code)
-    repository.submit_guess(room.code, "alice", answer)
+    repository.submit_guess(room.code, CREATOR_ID, answer)
 
     with pytest.raises(GameAlreadyCompleteError):
-        repository.submit_guess(room.code, "alice", answer)
+        repository.submit_guess(room.code, CREATOR_ID, answer)
 
 
 def test_room_complete_once_every_player_finishes(repository, dynamodb_resource):
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=True, max_guesses=10)
-    _join_full_room(repository, room.code)
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    _fill_room(repository, room.code)
     answer = _room_answer(dynamodb_resource, room.code)
 
-    for player_id in ["player0", "player1", "player2"]:
+    for player_id in [CREATOR_ID, "player0", "player1"]:
         repository.submit_guess(room.code, player_id, answer)
     assert repository.get_room(room.code).is_complete is False
 
-    repository.submit_guess(room.code, "player3", answer)
+    repository.submit_guess(room.code, "player2", answer)
     assert repository.get_room(room.code).is_complete is True
 
 
 def test_guess_by_non_member_raises(repository):
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=True, max_guesses=10)
+    room = _create_room(repository, GameMode.COMPETITIVE)
 
     with pytest.raises(PlayerNotInRoomError):
         repository.submit_guess(room.code, "stranger", [1, 2, 3, 4])
 
 
 def test_submit_guess_wrong_length_raises(repository):
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=True, max_guesses=10)
-    repository.join_room(room.code, "alice", "Alice")
+    room = _create_room(repository, GameMode.COMPETITIVE)
 
     with pytest.raises(ValueError):
-        repository.submit_guess(room.code, "alice", [1, 2, 3])
+        repository.submit_guess(room.code, CREATOR_ID, [1, 2, 3])
 
 
 def test_submit_guess_out_of_range_value_raises(repository):
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=True, max_guesses=10)
-    repository.join_room(room.code, "alice", "Alice")
+    room = _create_room(repository, GameMode.COMPETITIVE)
 
     with pytest.raises(ValueError):
-        repository.submit_guess(room.code, "alice", [1, 2, 3, 99])
+        repository.submit_guess(room.code, CREATOR_ID, [1, 2, 3, 99])
 
 
 def test_coop_requires_full_room(repository):
-    room = repository.create_room(GameMode.COOP, 4, 6, allow_repeats=True, max_guesses=10)
-    repository.join_room(room.code, "alice", "Alice")
+    room = _create_room(repository, GameMode.COOP)
 
     with pytest.raises(RoomNotReadyError):
-        repository.submit_guess(room.code, "alice", [1, 2, 3, 4])
+        repository.submit_guess(room.code, CREATOR_ID, [1, 2, 3, 4])
 
 
 def test_coop_enforces_turn_order(repository):
-    room = repository.create_room(GameMode.COOP, 4, 6, allow_repeats=True, max_guesses=10)
-    _join_full_room(repository, room.code)
+    room = _create_room(repository, GameMode.COOP)
+    _fill_room(repository, room.code)
 
     with pytest.raises(NotYourTurnError):
-        repository.submit_guess(room.code, "player1", [1, 2, 3, 4])
+        repository.submit_guess(room.code, "player0", [1, 2, 3, 4])
 
 
 def test_coop_turn_rotates_through_players(repository, dynamodb_resource):
-    room = repository.create_room(GameMode.COOP, 4, 6, allow_repeats=True, max_guesses=10)
-    _join_full_room(repository, room.code)
+    room = _create_room(repository, GameMode.COOP)
+    _fill_room(repository, room.code)
     wrong = _shifted(_room_answer(dynamodb_resource, room.code), 6)
 
-    first = repository.submit_guess(room.code, "player0", wrong)
+    first = repository.submit_guess(room.code, CREATOR_ID, wrong)
     assert first.turn == 1
-    assert repository.get_room(room.code).next_player_id == "player1"
+    assert repository.get_room(room.code).next_player_id == "player0"
 
-    second = repository.submit_guess(room.code, "player1", wrong)
+    second = repository.submit_guess(room.code, "player0", wrong)
     assert second.turn == 2
 
 
 def test_coop_marks_solved_and_blocks_further_guesses(repository, dynamodb_resource):
-    room = repository.create_room(GameMode.COOP, 4, 6, allow_repeats=True, max_guesses=10)
-    _join_full_room(repository, room.code)
+    room = _create_room(repository, GameMode.COOP)
+    _fill_room(repository, room.code)
     answer = _room_answer(dynamodb_resource, room.code)
 
-    guess = repository.submit_guess(room.code, "player0", answer)
+    guess = repository.submit_guess(room.code, CREATOR_ID, answer)
 
     assert guess.correct_spot == 4
     state = repository.get_room(room.code)
@@ -236,13 +263,13 @@ def test_coop_marks_solved_and_blocks_further_guesses(repository, dynamodb_resou
     assert state.is_complete is True
 
     with pytest.raises(GameAlreadyCompleteError):
-        repository.submit_guess(room.code, "player1", answer)
+        repository.submit_guess(room.code, "player0", answer)
 
 
 def test_seed_guesses_are_unique_and_never_winning(repository):
     # With the default 4/6 config, collisions are rare under normal random
     # operation, but the guarantee should still hold every time.
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=True, max_guesses=10)
+    room = _create_room(repository, GameMode.COMPETITIVE)
 
     sequences = [tuple(s.sequence) for s in room.seed_guesses]
     assert len(sequences) == len(set(sequences))
@@ -291,7 +318,7 @@ def test_seed_guesses_raise_when_no_valid_guess_exists(monkeypatch):
 
 
 def test_no_repeats_answer_has_distinct_values(repository, dynamodb_resource):
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=False, max_guesses=10)
+    room = _create_room(repository, GameMode.COMPETITIVE, allow_repeats=False)
 
     answer = _room_answer(dynamodb_resource, room.code)
 
@@ -299,18 +326,17 @@ def test_no_repeats_answer_has_distinct_values(repository, dynamodb_resource):
 
 
 def test_no_repeats_seed_guesses_have_distinct_values(repository):
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=False, max_guesses=10)
+    room = _create_room(repository, GameMode.COMPETITIVE, allow_repeats=False)
 
     for seed in room.seed_guesses:
         assert len(set(seed.sequence)) == len(seed.sequence)
 
 
 def test_no_repeats_room_rejects_a_guess_with_duplicate_values(repository):
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=False, max_guesses=10)
-    repository.join_room(room.code, "alice", "Alice")
+    room = _create_room(repository, GameMode.COMPETITIVE, allow_repeats=False)
 
     with pytest.raises(ValueError):
-        repository.submit_guess(room.code, "alice", [1, 1, 2, 3])
+        repository.submit_guess(room.code, CREATOR_ID, [1, 1, 2, 3])
 
 
 def test_room_create_rejects_no_repeats_with_too_small_a_pool():
@@ -318,29 +344,84 @@ def test_room_create_rejects_no_repeats_with_too_small_a_pool():
     # mathematically impossible, so this must be rejected at request time.
     with pytest.raises(ValidationError):
         RoomCreate(
-            mode=GameMode.COMPETITIVE, sequence_length=5, color_pool_size=3, allow_repeats=False
+            mode=GameMode.COMPETITIVE,
+            sequence_length=5,
+            color_pool_size=3,
+            allow_repeats=False,
+            player_id=CREATOR_ID,
+            display_name=CREATOR_NAME,
         )
 
 
 def test_competitive_guess_limit_is_enforced(repository, dynamodb_resource):
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=True, max_guesses=2)
-    repository.join_room(room.code, "alice", "Alice")
+    room = _create_room(repository, GameMode.COMPETITIVE, max_guesses=2)
     wrong = _shifted(_room_answer(dynamodb_resource, room.code), 6)
 
-    repository.submit_guess(room.code, "alice", wrong)
-    repository.submit_guess(room.code, "alice", wrong)
+    repository.submit_guess(room.code, CREATOR_ID, wrong)
+    repository.submit_guess(room.code, CREATOR_ID, wrong)
 
     with pytest.raises(GuessLimitReachedError):
-        repository.submit_guess(room.code, "alice", wrong)
+        repository.submit_guess(room.code, CREATOR_ID, wrong)
 
 
 def test_coop_guess_limit_is_enforced(repository, dynamodb_resource):
-    room = repository.create_room(GameMode.COOP, 4, 6, allow_repeats=True, max_guesses=2)
-    _join_full_room(repository, room.code)
+    room = _create_room(repository, GameMode.COOP, max_guesses=2)
+    _fill_room(repository, room.code)
     wrong = _shifted(_room_answer(dynamodb_resource, room.code), 6)
 
+    repository.submit_guess(room.code, CREATOR_ID, wrong)
     repository.submit_guess(room.code, "player0", wrong)
-    repository.submit_guess(room.code, "player1", wrong)
 
     with pytest.raises(GuessLimitReachedError):
-        repository.submit_guess(room.code, "player2", wrong)
+        repository.submit_guess(room.code, "player1", wrong)
+
+
+def test_start_room_by_creator_marks_started(repository):
+    room = _create_room(repository, GameMode.COOP)
+
+    state = repository.start_room(room.code, CREATOR_ID)
+
+    assert state.started is True
+    assert state.started_at is not None
+
+
+def test_start_room_is_idempotent_for_creator(repository):
+    room = _create_room(repository, GameMode.COOP)
+
+    first = repository.start_room(room.code, CREATOR_ID)
+    second = repository.start_room(room.code, CREATOR_ID)
+
+    assert first.started_at == second.started_at
+
+
+def test_start_room_by_non_creator_raises(repository):
+    room = _create_room(repository, GameMode.COOP)
+    repository.join_room(room.code, "alice", "Alice")
+
+    with pytest.raises(NotRoomCreatorError):
+        repository.start_room(room.code, "alice")
+
+
+def test_start_unknown_room_raises(repository):
+    with pytest.raises(RoomNotFoundError):
+        repository.start_room("ZZZZZZ", CREATOR_ID)
+
+
+def test_join_after_started_is_rejected(repository):
+    room = _create_room(repository, GameMode.COOP)
+    repository.start_room(room.code, CREATOR_ID)
+
+    with pytest.raises(RoomAlreadyStartedError):
+        repository.join_room(room.code, "alice", "Alice")
+
+
+def test_rejoin_after_started_still_works_for_existing_player(repository):
+    room = _create_room(repository, GameMode.COOP)
+    repository.join_room(room.code, "alice", "Alice")
+    repository.start_room(room.code, CREATOR_ID)
+
+    # Not a new join - just confirming membership already granted before
+    # the room started, so this must not be rejected.
+    player = repository.join_room(room.code, "alice", "Alice")
+
+    assert player.player_id == "alice"

@@ -11,8 +11,10 @@ from app.exceptions import (
     DomainError,
     GameAlreadyCompleteError,
     GuessLimitReachedError,
+    NotRoomCreatorError,
     NotYourTurnError,
     PlayerNotInRoomError,
+    RoomAlreadyStartedError,
     RoomFullError,
     RoomNotFoundError,
     RoomNotReadyError,
@@ -50,14 +52,15 @@ def handle_room_not_found(ex: RoomNotFoundError) -> Response:
     return _error_response(404, ex)
 
 
-@app.exception_handler(PlayerNotInRoomError)
-def handle_player_not_in_room(ex: PlayerNotInRoomError) -> Response:
+@app.exception_handler([PlayerNotInRoomError, NotRoomCreatorError])
+def handle_player_not_in_room(ex: PlayerNotInRoomError | NotRoomCreatorError) -> Response:
     return _error_response(403, ex)
 
 
 @app.exception_handler(
     [
         RoomFullError,
+        RoomAlreadyStartedError,
         RoomNotReadyError,
         NotYourTurnError,
         GameAlreadyCompleteError,
