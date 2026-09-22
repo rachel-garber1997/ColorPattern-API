@@ -37,3 +37,8 @@ class NotYourTurnError(DomainError):
 class GameAlreadyCompleteError(DomainError):
     def __init__(self, message: str):
         super().__init__(message)
+
+
+class GuessLimitReachedError(DomainError):
+    def __init__(self, message: str):
+        super().__init__(message)

@@ -10,6 +10,7 @@ from aws_lambda_powertools.utilities.typing import LambdaContext
 from app.exceptions import (
     DomainError,
     GameAlreadyCompleteError,
+    GuessLimitReachedError,
     NotYourTurnError,
     PlayerNotInRoomError,
     RoomFullError,
@@ -55,7 +56,13 @@ def handle_player_not_in_room(ex: PlayerNotInRoomError) -> Response:
 
 
 @app.exception_handler(
-    [RoomFullError, RoomNotReadyError, NotYourTurnError, GameAlreadyCompleteError]
+    [
+        RoomFullError,
+        RoomNotReadyError,
+        NotYourTurnError,
+        GameAlreadyCompleteError,
+        GuessLimitReachedError,
+    ]
 )
 def handle_conflict(ex: DomainError) -> Response:
     return _error_response(409, ex)

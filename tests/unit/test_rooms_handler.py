@@ -49,7 +49,39 @@ def test_create_room_uses_defaults(repository, lambda_context, monkeypatch):
     body = json.loads(response["body"])
     assert body["sequence_length"] == 4
     assert body["color_pool_size"] == 6
+    assert body["allow_repeats"] is True
+    assert body["max_guesses"] == 10
     assert body["seed_guesses"] == []
+
+
+def test_create_room_rejects_infeasible_no_repeats_combo(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+
+    response = app.resolve(
+        make_event(
+            "POST",
+            "/rooms",
+            body={
+                "mode": "coop",
+                "sequence_length": 5,
+                "color_pool_size": 3,
+                "allow_repeats": False,
+            },
+        ),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 400
+
+
+def test_create_room_rejects_max_guesses_above_cap(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+
+    response = app.resolve(
+        make_event("POST", "/rooms", body={"mode": "coop", "max_guesses": 51}), lambda_context
+    )
+
+    assert response["statusCode"] == 400
 
 
 def test_create_room_invalid_mode_returns_400(repository, lambda_context, monkeypatch):
@@ -64,7 +96,7 @@ def test_create_room_invalid_mode_returns_400(repository, lambda_context, monkey
 
 def test_join_room_returns_player(repository, lambda_context, monkeypatch):
     monkeypatch.setattr(rooms_module, "repository", repository)
-    room = repository.create_room(GameMode.COOP, 4, 6)
+    room = repository.create_room(GameMode.COOP, 4, 6, allow_repeats=True, max_guesses=10)
 
     response = app.resolve(
         make_event(
@@ -83,7 +115,7 @@ def test_join_room_returns_player(repository, lambda_context, monkeypatch):
 
 def test_join_room_missing_display_name_returns_400(repository, lambda_context, monkeypatch):
     monkeypatch.setattr(rooms_module, "repository", repository)
-    room = repository.create_room(GameMode.COOP, 4, 6)
+    room = repository.create_room(GameMode.COOP, 4, 6, allow_repeats=True, max_guesses=10)
 
     response = app.resolve(
         make_event("POST", f"/rooms/{room.code}/players", body={"player_id": "alice"}),
@@ -95,7 +127,7 @@ def test_join_room_missing_display_name_returns_400(repository, lambda_context, 
 
 def test_join_full_room_returns_409(repository, lambda_context, monkeypatch):
     monkeypatch.setattr(rooms_module, "repository", repository)
-    room = repository.create_room(GameMode.COOP, 4, 6)
+    room = repository.create_room(GameMode.COOP, 4, 6, allow_repeats=True, max_guesses=10)
     for i in range(4):
         repository.join_room(room.code, f"p{i}", f"Player {i}")
 
@@ -113,7 +145,7 @@ def test_join_full_room_returns_409(repository, lambda_context, monkeypatch):
 
 def test_get_room_returns_state(repository, lambda_context, monkeypatch):
     monkeypatch.setattr(rooms_module, "repository", repository)
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6)
+    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=True, max_guesses=10)
     repository.join_room(room.code, "alice", "Alice")
 
     response = app.resolve(make_event("GET", f"/rooms/{room.code}"), lambda_context)
@@ -134,7 +166,7 @@ def test_get_room_unknown_code_returns_404(repository, lambda_context, monkeypat
 
 def test_submit_guess_returns_score(repository, lambda_context, monkeypatch):
     monkeypatch.setattr(rooms_module, "repository", repository)
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6)
+    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=True, max_guesses=10)
     repository.join_room(room.code, "alice", "Alice")
     seed = room.seed_guesses[0]
 
@@ -155,7 +187,7 @@ def test_submit_guess_returns_score(repository, lambda_context, monkeypatch):
 
 def test_submit_guess_non_member_returns_403(repository, lambda_context, monkeypatch):
     monkeypatch.setattr(rooms_module, "repository", repository)
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6)
+    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=True, max_guesses=10)
 
     response = app.resolve(
         make_event(
@@ -171,7 +203,7 @@ def test_submit_guess_non_member_returns_403(repository, lambda_context, monkeyp
 
 def test_submit_guess_wrong_length_returns_400(repository, lambda_context, monkeypatch):
     monkeypatch.setattr(rooms_module, "repository", repository)
-    room = repository.create_room(GameMode.COMPETITIVE, 4, 6)
+    room = repository.create_room(GameMode.COMPETITIVE, 4, 6, allow_repeats=True, max_guesses=10)
     repository.join_room(room.code, "alice", "Alice")
 
     response = app.resolve(

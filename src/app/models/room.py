@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class GameMode(StrEnum):
@@ -16,6 +16,20 @@ class RoomCreate(BaseModel):
     mode: GameMode
     sequence_length: int = Field(default=4, ge=3, le=8)
     color_pool_size: int = Field(default=6, ge=2, le=10)
+    allow_repeats: bool = True
+    # A generous cap, not a "you lose after this many" rule - effectively
+    # unlimited for how this game is actually played, just a ceiling on how
+    # many guess rows one player/room can write.
+    max_guesses: int = Field(default=10, ge=1, le=50)
+
+    @model_validator(mode="after")
+    def _check_repeats_are_possible(self) -> RoomCreate:
+        if not self.allow_repeats and self.color_pool_size < self.sequence_length:
+            raise ValueError(
+                "color_pool_size must be >= sequence_length when allow_repeats is false - "
+                "there aren't enough distinct colors to fill the sequence without repeats"
+            )
+        return self
 
 
 class SeedGuess(BaseModel):
@@ -31,6 +45,8 @@ class Room(BaseModel):
     mode: GameMode
     sequence_length: int
     color_pool_size: int
+    allow_repeats: bool
+    max_guesses: int
     seed_guesses: list[SeedGuess] = Field(default_factory=list)
     created_at: str
 
@@ -81,6 +97,8 @@ class RoomState(BaseModel):
     mode: GameMode
     sequence_length: int
     color_pool_size: int
+    allow_repeats: bool
+    max_guesses: int
     seed_guesses: list[SeedGuess]
     created_at: str
     players: list[Player]

@@ -10,6 +10,7 @@ from botocore.exceptions import ClientError
 
 from app.exceptions import (
     GameAlreadyCompleteError,
+    GuessLimitReachedError,
     NotYourTurnError,
     PlayerNotInRoomError,
     RoomFullError,
@@ -26,23 +27,30 @@ SEED_GUESS_COUNT = 4
 CODE_GENERATION_ATTEMPTS = 5
 MAX_SEED_GUESS_ATTEMPTS = 50
 
+_secure_random = secrets.SystemRandom()
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _random_sequence(length: int, color_pool_size: int) -> list[int]:
-    return [secrets.choice(range(1, color_pool_size + 1)) for _ in range(length)]
+def _random_sequence(length: int, color_pool_size: int, allow_repeats: bool) -> list[int]:
+    pool = range(1, color_pool_size + 1)
+    if allow_repeats:
+        return [_secure_random.choice(pool) for _ in range(length)]
+    return _secure_random.sample(pool, length)
 
 
 def _generate_seed_guesses(
-    answer: list[int], sequence_length: int, color_pool_size: int
+    answer: list[int], sequence_length: int, color_pool_size: int, allow_repeats: bool
 ) -> list[SeedGuess]:
     """Generate the competitive-mode seed guesses shown to every player.
 
     Neither a duplicate of another seed guess nor the answer itself (which
     would just hand a player the win for free) is allowed - either is
-    discarded and replaced with a freshly generated one.
+    discarded and replaced with a freshly generated one. When the room
+    doesn't allow repeats, seed guesses must follow that rule too - the same
+    constraint a player's own guesses are held to.
     """
     seed_guesses: list[SeedGuess] = []
     seen_sequences: set[tuple[int, ...]] = set()
@@ -55,7 +63,7 @@ def _generate_seed_guesses(
                 "sequence_length/color_pool_size may be too small"
             )
 
-        guess = _random_sequence(sequence_length, color_pool_size)
+        guess = _random_sequence(sequence_length, color_pool_size, allow_repeats)
         colors_correct, correct_spot = score_guess(answer, guess)
         if correct_spot == sequence_length:
             continue  # never hand the player the win via a seed guess
@@ -78,11 +86,20 @@ class RoomsRepository:
 
     # --- creation -----------------------------------------------------
 
-    def create_room(self, mode: GameMode, sequence_length: int, color_pool_size: int) -> Room:
-        answer = _random_sequence(sequence_length, color_pool_size)
+    def create_room(
+        self,
+        mode: GameMode,
+        sequence_length: int,
+        color_pool_size: int,
+        allow_repeats: bool,
+        max_guesses: int,
+    ) -> Room:
+        answer = _random_sequence(sequence_length, color_pool_size, allow_repeats)
         seed_guesses = []
         if mode == GameMode.COMPETITIVE:
-            seed_guesses = _generate_seed_guesses(answer, sequence_length, color_pool_size)
+            seed_guesses = _generate_seed_guesses(
+                answer, sequence_length, color_pool_size, allow_repeats
+            )
 
         now = _now_iso()
         ttl = int(time.time()) + TTL_SECONDS
@@ -95,6 +112,8 @@ class RoomsRepository:
                 "mode": mode.value,
                 "sequence_length": sequence_length,
                 "color_pool_size": color_pool_size,
+                "allow_repeats": allow_repeats,
+                "max_guesses": max_guesses,
                 "answer": answer,
                 "seed_guesses": [g.model_dump() for g in seed_guesses],
                 "created_at": now,
@@ -114,6 +133,8 @@ class RoomsRepository:
                     mode=mode,
                     sequence_length=sequence_length,
                     color_pool_size=color_pool_size,
+                    allow_repeats=allow_repeats,
+                    max_guesses=max_guesses,
                     seed_guesses=seed_guesses,
                     created_at=now,
                 )
@@ -252,6 +273,8 @@ class RoomsRepository:
             mode=mode,
             sequence_length=int(metadata["sequence_length"]),
             color_pool_size=int(metadata["color_pool_size"]),
+            allow_repeats=bool(metadata["allow_repeats"]),
+            max_guesses=int(metadata["max_guesses"]),
             seed_guesses=[SeedGuess(**g) for g in metadata.get("seed_guesses", [])],
             created_at=metadata["created_at"],
             players=players,
@@ -285,13 +308,15 @@ class RoomsRepository:
         mode = GameMode(metadata["mode"])
         sequence_length = int(metadata["sequence_length"])
         color_pool_size = int(metadata["color_pool_size"])
+        allow_repeats = bool(metadata["allow_repeats"])
         answer = [int(v) for v in metadata["answer"]]
-        ttl = int(metadata["ttl"])
 
         if len(sequence) != sequence_length:
             raise ValueError(f"Guess must have exactly {sequence_length} values")
         if any(v < 1 or v > color_pool_size for v in sequence):
             raise ValueError(f"Guess values must be between 1 and {color_pool_size}")
+        if not allow_repeats and len(set(sequence)) != len(sequence):
+            raise ValueError("This room doesn't allow repeated colors in a guess")
 
         players = sorted(
             self._table.query(
@@ -307,32 +332,19 @@ class RoomsRepository:
 
         if mode == GameMode.COMPETITIVE:
             return self._submit_competitive_guess(
-                pk,
-                code,
-                player_id,
-                sequence,
-                colors_correct,
-                correct_spot,
-                sequence_length,
-                now,
-                ttl,
+                pk, code, player_id, metadata, sequence, colors_correct, correct_spot, now
             )
         return self._submit_coop_guess(
-            pk,
-            code,
-            player_id,
-            players,
-            sequence,
-            colors_correct,
-            correct_spot,
-            sequence_length,
-            now,
-            ttl,
+            pk, code, player_id, players, metadata, sequence, colors_correct, correct_spot, now
         )
 
     def _submit_competitive_guess(
-        self, pk, code, player_id, sequence, colors_correct, correct_spot, sequence_length, now, ttl
+        self, pk, code, player_id, metadata, sequence, colors_correct, correct_spot, now
     ) -> Guess:
+        sequence_length = int(metadata["sequence_length"])
+        max_guesses = int(metadata["max_guesses"])
+        ttl = int(metadata["ttl"])
+
         if (
             self._table.get_item(Key={"PK": pk, "SK": f"RESULT#{player_id}"}).get("Item")
             is not None
@@ -344,6 +356,10 @@ class RoomsRepository:
         prior_guesses = self._table.query(
             KeyConditionExpression=Key("PK").eq(pk) & Key("SK").begins_with(f"GUESS#{player_id}#"),
         ).get("Items", [])
+        if len(prior_guesses) >= max_guesses:
+            raise GuessLimitReachedError(
+                f"Player '{player_id}' has already used all {max_guesses} guesses in room '{code}'"
+            )
         turn = len(prior_guesses) + 1
 
         guess_item = {
@@ -388,18 +404,12 @@ class RoomsRepository:
         )
 
     def _submit_coop_guess(
-        self,
-        pk,
-        code,
-        player_id,
-        players,
-        sequence,
-        colors_correct,
-        correct_spot,
-        sequence_length,
-        now,
-        ttl,
+        self, pk, code, player_id, players, metadata, sequence, colors_correct, correct_spot, now
     ) -> Guess:
+        sequence_length = int(metadata["sequence_length"])
+        max_guesses = int(metadata["max_guesses"])
+        ttl = int(metadata["ttl"])
+
         if len(players) < MAX_PLAYERS:
             raise RoomNotReadyError(code)
         if self._table.get_item(Key={"PK": pk, "SK": "SOLVED"}).get("Item") is not None:
@@ -408,6 +418,11 @@ class RoomsRepository:
         existing_guesses = self._table.query(
             KeyConditionExpression=Key("PK").eq(pk) & Key("SK").begins_with("GUESS#"),
         ).get("Items", [])
+        if len(existing_guesses) >= max_guesses:
+            raise GuessLimitReachedError(
+                f"Room '{code}' has already used all {max_guesses} guesses"
+            )
+
         last_turn = max((int(g["turn"]) for g in existing_guesses), default=0)
         next_turn = last_turn + 1
         expected_player_id = players[(next_turn - 1) % len(players)]["player_id"]

@@ -144,7 +144,7 @@ for the full rationale; in short:
 
 | Item | SK | Notes |
 |---|---|---|
-| Room metadata | `METADATA` | mode, sequence_length, color_pool_size, the hidden answer, seed guesses (competitive), ttl |
+| Room metadata | `METADATA` | mode, sequence_length, color_pool_size, allow_repeats, max_guesses, the hidden answer, seed guesses (competitive), ttl |
 | Player | `PLAYER#<playerId>` | also carries `GSI1PK`/`GSI1SK` (sparse index by playerId - not yet wired to an endpoint) |
 | Guess (coop) | `GUESS#<turn>` | one shared sequence; a conditional put on the turn number serializes concurrent submissions |
 | Guess (competitive) | `GUESS#<playerId>#<turn>` | independent per player, no contention |
@@ -167,12 +167,24 @@ between friends, not a guarantee this holds up under machine-speed concurrent jo
 device) - not a display name. It's the GSI1 partition key, so two different people both choosing
 "alice" would collide there; `display_name` is the separate, human-readable field for that.
 
+**`allow_repeats`** (default `true`) controls whether the hidden answer may contain the same color
+more than once. When `false`, this is enforced everywhere a sequence gets generated or submitted:
+the answer, the competitive-mode seed guesses, and every player's own guesses must all have
+distinct values - a guess with a repeated color is rejected with `400`, not silently scored.
+Setting it `false` also requires `color_pool_size >= sequence_length` (rejected with `400` at room
+creation otherwise - there aren't enough distinct colors to fill the sequence without repeating
+one).
+
+**`max_guesses`** (default `10`, capped at `50`) is a spam guard, not a game rule - once a player
+(competitive) or the room (co-op) has used it up, further guesses are rejected with `409` rather
+than silently writing more rows. It doesn't mark anyone as "lost" or affect `is_complete`.
+
 ## API
 
 | Method | Path                  | Auth | Description                                                         |
 |--------|-----------------------|------|-----------------------------------------------------------------------|
 | GET    | `/health`             | No   | Liveness + what's actually deployed                                   |
-| POST   | `/rooms`               | Yes  | Create a room (`mode`, `sequence_length`, `color_pool_size`)          |
+| POST   | `/rooms`               | Yes  | Create a room (`mode`, `sequence_length`, `color_pool_size`, `allow_repeats`, `max_guesses`) |
 | GET    | `/rooms/{code}`        | Yes  | Full room state - players, guesses so far, whose turn, is it complete |
 | POST   | `/rooms/{code}/players`| Yes  | Join a room (`player_id`, `display_name`) - claims the next open slot |
 | POST   | `/rooms/{code}/guesses`| Yes  | Submit a guess (`player_id`, `sequence`) - returns colors_correct/correct_spot |

@@ -37,12 +37,14 @@ def create_room():
     try:
         payload = RoomCreate.model_validate(router.current_event.json_body)
     except ValidationError as exc:
-        raise BadRequestError(exc.errors()) from exc
+        raise BadRequestError(str(exc)) from exc
 
     room = repository.create_room(
         mode=payload.mode,
         sequence_length=payload.sequence_length,
         color_pool_size=payload.color_pool_size,
+        allow_repeats=payload.allow_repeats,
+        max_guesses=payload.max_guesses,
     )
     return Response(
         status_code=201,
@@ -61,7 +63,7 @@ def join_room(code: str):
     try:
         payload = PlayerJoin.model_validate(router.current_event.json_body)
     except ValidationError as exc:
-        raise BadRequestError(exc.errors()) from exc
+        raise BadRequestError(str(exc)) from exc
 
     player = repository.join_room(code.upper(), payload.player_id, payload.display_name)
     return Response(
@@ -76,7 +78,7 @@ def submit_guess(code: str):
     try:
         payload = GuessSubmit.model_validate(router.current_event.json_body)
     except ValidationError as exc:
-        raise BadRequestError(exc.errors()) from exc
+        raise BadRequestError(str(exc)) from exc
 
     try:
         guess = repository.submit_guess(code.upper(), payload.player_id, payload.sequence)
