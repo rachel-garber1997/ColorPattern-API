@@ -52,7 +52,11 @@ Resources:
   RoomsTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: !Sub "color-pattern-${Stage}"
+      # A new name, not "color-pattern-${Stage}" (the old PatternsTable's
+      # name) - CloudFormation's early validation rejects a changeset that
+      # would create a table under a physical name another still-live
+      # resource already occupies mid-replacement.
+      TableName: !Sub "color-pattern-rooms-${Stage}"
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: PK
