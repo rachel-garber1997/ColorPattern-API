@@ -11,6 +11,7 @@ from app.exceptions import (
     RoomNotReadyError,
 )
 from app.models.room import GameMode
+from app.repository import rooms_repository as repo_module
 
 
 def _room_answer(dynamodb_resource, code: str) -> list[int]:
@@ -227,3 +228,50 @@ def test_coop_marks_solved_and_blocks_further_guesses(repository, dynamodb_resou
 
     with pytest.raises(GameAlreadyCompleteError):
         repository.submit_guess(room.code, "player1", answer)
+
+
+def test_seed_guesses_are_unique_and_never_winning(repository):
+    # With the default 4/6 config, collisions are rare under normal random
+    # operation, but the guarantee should still hold every time.
+    room = repository.create_room(GameMode.COMPETITIVE, 4, 6)
+
+    sequences = [tuple(s.sequence) for s in room.seed_guesses]
+    assert len(sequences) == len(set(sequences))
+    assert all(s.correct_spot < 4 for s in room.seed_guesses)
+
+
+def test_seed_guesses_discard_duplicates(monkeypatch):
+    answer = [1, 1, 1, 1]
+    # The second candidate duplicates the first (already-accepted) one, so
+    # it must be discarded and replaced rather than kept as-is.
+    candidates = iter([[2, 2, 2, 2], [2, 2, 2, 2], [3, 3, 3, 3], [4, 4, 4, 4], [5, 5, 5, 5]])
+    monkeypatch.setattr(repo_module, "_random_sequence", lambda length, pool: next(candidates))
+
+    seeds = repo_module._generate_seed_guesses(answer, 4, 6)
+
+    sequences = [tuple(s.sequence) for s in seeds]
+    assert len(seeds) == 4
+    assert len(sequences) == len(set(sequences))
+
+
+def test_seed_guesses_discard_winning_move(monkeypatch):
+    answer = [1, 2, 3, 4]
+    # The first candidate is a perfect match on the answer, so it must be
+    # discarded rather than handed to a player as a "free" solved seed.
+    candidates = iter([[1, 2, 3, 4], [2, 2, 2, 2], [3, 3, 3, 3], [4, 4, 4, 4], [5, 5, 5, 5]])
+    monkeypatch.setattr(repo_module, "_random_sequence", lambda length, pool: next(candidates))
+
+    seeds = repo_module._generate_seed_guesses(answer, 4, 6)
+
+    assert len(seeds) == 4
+    assert all(tuple(s.sequence) != tuple(answer) for s in seeds)
+    assert all(s.correct_spot < 4 for s in seeds)
+
+
+def test_seed_guesses_raise_when_no_valid_guess_exists(monkeypatch):
+    # A single-color, single-position "answer" leaves no non-winning
+    # sequence to generate at all - this must fail loudly, not hang.
+    monkeypatch.setattr(repo_module, "_random_sequence", lambda length, pool: [1])
+
+    with pytest.raises(RuntimeError):
+        repo_module._generate_seed_guesses([1], 1, 1)

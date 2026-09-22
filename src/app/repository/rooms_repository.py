@@ -25,6 +25,7 @@ TTL_SECONDS = 5 * 24 * 60 * 60  # rooms are short-lived; nothing here needs to o
 MAX_PLAYERS = 4
 SEED_GUESS_COUNT = 4
 CODE_GENERATION_ATTEMPTS = 5
+MAX_SEED_GUESS_ATTEMPTS = 50
 
 _serializer = TypeSerializer()
 
@@ -45,6 +46,41 @@ def _now_iso() -> str:
 
 def _random_sequence(length: int, color_pool_size: int) -> list[int]:
     return [secrets.choice(range(1, color_pool_size + 1)) for _ in range(length)]
+
+
+def _generate_seed_guesses(
+    answer: list[int], sequence_length: int, color_pool_size: int
+) -> list[SeedGuess]:
+    """Generate the competitive-mode seed guesses shown to every player.
+
+    Neither a duplicate of another seed guess nor the answer itself (which
+    would just hand a player the win for free) is allowed - either is
+    discarded and replaced with a freshly generated one.
+    """
+    seed_guesses: list[SeedGuess] = []
+    seen_sequences: set[tuple[int, ...]] = set()
+    attempts = 0
+    while len(seed_guesses) < SEED_GUESS_COUNT:
+        attempts += 1
+        if attempts > MAX_SEED_GUESS_ATTEMPTS:
+            raise RuntimeError(
+                "Could not generate enough distinct, non-winning seed guesses - "
+                "sequence_length/color_pool_size may be too small"
+            )
+
+        guess = _random_sequence(sequence_length, color_pool_size)
+        colors_correct, correct_spot = score_guess(answer, guess)
+        if correct_spot == sequence_length:
+            continue  # never hand the player the win via a seed guess
+        if tuple(guess) in seen_sequences:
+            continue  # no two seed guesses may be identical
+
+        seen_sequences.add(tuple(guess))
+        seed_guesses.append(
+            SeedGuess(sequence=guess, colors_correct=colors_correct, correct_spot=correct_spot)
+        )
+
+    return seed_guesses
 
 
 class RoomsRepository:
@@ -70,14 +106,7 @@ class RoomsRepository:
         answer = _random_sequence(sequence_length, color_pool_size)
         seed_guesses = []
         if mode == GameMode.COMPETITIVE:
-            for _ in range(SEED_GUESS_COUNT):
-                guess = _random_sequence(sequence_length, color_pool_size)
-                colors_correct, correct_spot = score_guess(answer, guess)
-                seed_guesses.append(
-                    SeedGuess(
-                        sequence=guess, colors_correct=colors_correct, correct_spot=correct_spot
-                    )
-                )
+            seed_guesses = _generate_seed_guesses(answer, sequence_length, color_pool_size)
 
         now = _now_iso()
         ttl = int(time.time()) + TTL_SECONDS
