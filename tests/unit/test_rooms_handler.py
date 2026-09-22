@@ -8,7 +8,13 @@ CREATOR_ID = "creator"
 CREATOR_NAME = "Creator"
 
 
-def make_event(method: str, path: str, body: dict | None = None, query: dict | None = None) -> dict:
+def make_event(
+    method: str,
+    path: str,
+    body: dict | None = None,
+    query: dict | None = None,
+    headers: dict | None = None,
+) -> dict:
     """Build a minimal API Gateway HTTP API (payload format 2.0) event."""
     query_string = "&".join(f"{k}={v}" for k, v in (query or {}).items())
     return {
@@ -17,7 +23,7 @@ def make_event(method: str, path: str, body: dict | None = None, query: dict | N
         "rawPath": path,
         "rawQueryString": query_string,
         "queryStringParameters": query or None,
-        "headers": {"content-type": "application/json"},
+        "headers": {"content-type": "application/json", **(headers or {})},
         "requestContext": {"stage": "$default", "http": {"method": method, "path": path}},
         "isBase64Encoded": False,
         "body": json.dumps(body) if body is not None else None,
@@ -318,3 +324,56 @@ def test_join_after_start_returns_409(repository, lambda_context, monkeypatch):
     )
 
     assert response["statusCode"] == 409
+
+
+def test_create_room_hides_answer_without_debug_header(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+
+    response = app.resolve(
+        make_event(
+            "POST",
+            "/rooms",
+            body={"mode": "coop", "player_id": CREATOR_ID, "display_name": CREATOR_NAME},
+        ),
+        lambda_context,
+    )
+
+    assert json.loads(response["body"])["answer"] is None
+
+
+def test_create_room_reveals_answer_with_debug_header_in_dev(
+    repository, lambda_context, monkeypatch
+):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    monkeypatch.setenv("STAGE", "dev")
+
+    response = app.resolve(
+        make_event(
+            "POST",
+            "/rooms",
+            body={"mode": "coop", "player_id": CREATOR_ID, "display_name": CREATOR_NAME},
+            headers={"X-Debug-Answer": "true"},
+        ),
+        lambda_context,
+    )
+
+    body = json.loads(response["body"])
+    assert body["answer"] is not None
+    assert len(body["answer"]) == 4
+
+
+def test_create_room_debug_header_ignored_in_prod(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    monkeypatch.setenv("STAGE", "prod")
+
+    response = app.resolve(
+        make_event(
+            "POST",
+            "/rooms",
+            body={"mode": "coop", "player_id": CREATOR_ID, "display_name": CREATOR_NAME},
+            headers={"X-Debug-Answer": "true"},
+        ),
+        lambda_context,
+    )
+
+    assert json.loads(response["body"])["answer"] is None

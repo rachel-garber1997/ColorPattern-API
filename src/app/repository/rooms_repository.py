@@ -97,6 +97,7 @@ class RoomsRepository:
         max_guesses: int,
         creator_player_id: str,
         creator_display_name: str,
+        reveal_answer: bool = False,
     ) -> Room:
         answer = _random_sequence(sequence_length, color_pool_size, allow_repeats)
         seed_guesses = []
@@ -159,6 +160,7 @@ class RoomsRepository:
                     created_by=creator_player_id,
                     seed_guesses=seed_guesses,
                     created_at=now,
+                    answer=answer if reveal_answer else None,
                 )
 
         raise RuntimeError("Could not generate a unique room code after several attempts")

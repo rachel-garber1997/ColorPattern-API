@@ -233,8 +233,20 @@ curl -X POST "$API_URL/rooms/F3K9QX/guesses" -H "x-api-key: $API_KEY" \
   -d '{"player_id": "alice-device-uuid", "sequence": [1, 2, 3, 4]}'
 # => {"turn": 1, "colors_correct": 2, "correct_spot": 1, ...}
 
-# 4. Check room state any time
+# 5. Check room state any time
 curl "$API_URL/rooms/F3K9QX" -H "x-api-key: $API_KEY"
+```
+
+**Debugging:** in **dev only**, sending `X-Debug-Answer: true` on `POST /rooms` returns the secret
+answer in the response's `answer` field (`null` otherwise, and always `null` in prod regardless of
+the header - checked server-side against `STAGE`, not something a client can force). The answer is
+generated once, at room creation, so this is the only endpoint it can be revealed from -
+`POST /rooms/{code}/start` never touches it.
+
+```bash
+curl -X POST "$API_URL/rooms" -H "x-api-key: $API_KEY" -H "X-Debug-Answer: true" \
+  -d '{"mode": "competitive", "player_id": "host-device-uuid", "display_name": "Host"}'
+# => {"code": "F3K9QX", "answer": [3, 1, 4, 2], ...}   (dev only)
 ```
 
 **Scoring rule** (`src/app/utils/scoring.py`): `correct_spot` counts exact index matches;

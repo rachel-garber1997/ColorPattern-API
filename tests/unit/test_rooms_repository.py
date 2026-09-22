@@ -425,3 +425,25 @@ def test_rejoin_after_started_still_works_for_existing_player(repository):
     player = repository.join_room(room.code, "alice", "Alice")
 
     assert player.player_id == "alice"
+
+
+def test_create_room_hides_answer_by_default(repository):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+
+    assert room.answer is None
+
+
+def test_create_room_reveals_answer_when_requested(repository, dynamodb_resource):
+    room = repository.create_room(
+        GameMode.COMPETITIVE,
+        4,
+        6,
+        allow_repeats=True,
+        max_guesses=10,
+        creator_player_id=CREATOR_ID,
+        creator_display_name=CREATOR_NAME,
+        reveal_answer=True,
+    )
+
+    real_answer = _room_answer(dynamodb_resource, room.code)
+    assert room.answer == real_answer

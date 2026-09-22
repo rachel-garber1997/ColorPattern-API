@@ -43,7 +43,12 @@ class SeedGuess(BaseModel):
 
 
 class Room(BaseModel):
-    """Room metadata as returned to clients - the secret answer is never included."""
+    """Room metadata as returned to clients.
+
+    The secret answer is never included, except `answer` - which is only
+    ever populated by the handler in dev, and only when the caller opts in
+    via the X-Debug-Answer header. See handlers/rooms.py.
+    """
 
     code: str
     mode: GameMode
@@ -54,6 +59,7 @@ class Room(BaseModel):
     created_by: str
     seed_guesses: list[SeedGuess] = Field(default_factory=list)
     created_at: str
+    answer: list[int] | None = None
 
 
 class PlayerJoin(BaseModel):

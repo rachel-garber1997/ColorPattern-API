@@ -8,6 +8,7 @@ os.environ.setdefault("AWS_ACCESS_KEY_ID", "testing")
 os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "testing")
 os.environ.setdefault("POWERTOOLS_SERVICE_NAME", "color-pattern-api-test")
 os.environ.setdefault("API_KEY", "test-api-key")
+os.environ.setdefault("STAGE", "dev")
 
 import boto3  # noqa: E402
 import pytest  # noqa: E402

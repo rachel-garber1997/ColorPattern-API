@@ -32,6 +32,16 @@ repository = RoomsRepository(
 )
 
 
+def _debug_answer_requested() -> bool:
+    # Dev-only escape hatch for manual testing: never honored in prod,
+    # regardless of what the caller sends - checked here, not trusted from
+    # any client-controlled value.
+    if os.environ.get("STAGE") != "dev":
+        return False
+    header_value = router.current_event.headers.get("X-Debug-Answer", "")
+    return header_value.strip().lower() in ("true", "1")
+
+
 @router.post("/rooms")
 def create_room():
     try:
@@ -47,6 +57,7 @@ def create_room():
         max_guesses=payload.max_guesses,
         creator_player_id=payload.player_id,
         creator_display_name=payload.display_name,
+        reveal_answer=_debug_answer_requested(),
     )
     return Response(
         status_code=201,
