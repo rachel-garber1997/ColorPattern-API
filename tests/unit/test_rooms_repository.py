@@ -141,6 +141,51 @@ def test_join_with_wrong_mode_is_treated_as_room_not_found(repository):
         repository.join_room(room.code, GameMode.COOP, "alice", "Alice")
 
 
+def test_join_room_defaults_to_not_ready(repository):
+    room = _create_room(repository, GameMode.COOP)
+
+    player = _join(repository, room, "alice", "Alice")
+
+    assert player.is_ready is False
+
+
+def test_set_ready_marks_player_ready(repository):
+    room = _create_room(repository, GameMode.COOP)
+    _join(repository, room, "alice", "Alice")
+
+    player = repository.set_ready(room.code, "alice", True)
+
+    assert player.is_ready is True
+    state = repository.get_room(room.code)
+    alice = next(p for p in state.players if p.player_id == "alice")
+    assert alice.is_ready is True
+    # Untouched players stay unready.
+    creator = next(p for p in state.players if p.player_id == CREATOR_ID)
+    assert creator.is_ready is False
+
+
+def test_set_ready_can_be_unset(repository):
+    room = _create_room(repository, GameMode.COOP)
+    _join(repository, room, "alice", "Alice")
+    repository.set_ready(room.code, "alice", True)
+
+    player = repository.set_ready(room.code, "alice", False)
+
+    assert player.is_ready is False
+
+
+def test_set_ready_unknown_room_raises(repository):
+    with pytest.raises(RoomNotFoundError):
+        repository.set_ready("ZZZZZZ", "alice", True)
+
+
+def test_set_ready_non_member_raises(repository):
+    room = _create_room(repository, GameMode.COOP)
+
+    with pytest.raises(PlayerNotInRoomError):
+        repository.set_ready(room.code, "stranger", True)
+
+
 def test_get_room_reflects_joined_players(repository):
     room = _create_room(repository, GameMode.COMPETITIVE)
     _join(repository, room, "alice", "Alice")

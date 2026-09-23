@@ -9,7 +9,7 @@ from aws_lambda_powertools.event_handler.api_gateway import Router
 from aws_lambda_powertools.event_handler.exceptions import BadRequestError
 from pydantic import ValidationError
 
-from app.models.room import GuessSubmit, PlayerJoin, RoomCreate, RoomStart
+from app.models.room import GuessSubmit, PlayerJoin, RoomCreate, RoomStart, SetReady
 from app.repository.rooms_repository import RoomsRepository
 
 logger = Logger()
@@ -83,6 +83,24 @@ def join_room(code: str):
     )
     return Response(
         status_code=201,
+        content_type=content_types.APPLICATION_JSON,
+        body=player.model_dump_json(),
+    )
+
+
+@router.put("/rooms/<code>/players/<player_id>/ready")
+def set_ready(code: str, player_id: str):
+    try:
+        # A body is optional here - is_ready defaults to true, so a client
+        # can just PUT with no body to mark themselves ready.
+        raw_body = router.current_event.json_body if router.current_event.body else {}
+        payload = SetReady.model_validate(raw_body)
+    except ValidationError as exc:
+        raise BadRequestError(str(exc)) from exc
+
+    player = repository.set_ready(code.upper(), player_id, payload.is_ready)
+    return Response(
+        status_code=200,
         content_type=content_types.APPLICATION_JSON,
         body=player.model_dump_json(),
     )

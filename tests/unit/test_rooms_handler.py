@@ -229,6 +229,89 @@ def test_join_room_wrong_mode_returns_404(repository, lambda_context, monkeypatc
     assert response["statusCode"] == 404
 
 
+def test_set_ready_returns_updated_player(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository)
+    repository.join_room(room.code, GameMode.COOP, "alice", "Alice")
+
+    response = app.resolve(
+        make_event("PUT", f"/rooms/{room.code}/players/alice/ready", body={"is_ready": True}),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["player_id"] == "alice"
+    assert body["is_ready"] is True
+
+
+def test_set_ready_defaults_to_true_without_a_body(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository)
+    repository.join_room(room.code, GameMode.COOP, "alice", "Alice")
+
+    response = app.resolve(
+        make_event("PUT", f"/rooms/{room.code}/players/alice/ready"),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["is_ready"] is True
+
+
+def test_set_ready_can_unset(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository)
+    repository.join_room(room.code, GameMode.COOP, "alice", "Alice")
+    repository.set_ready(room.code, "alice", True)
+
+    response = app.resolve(
+        make_event("PUT", f"/rooms/{room.code}/players/alice/ready", body={"is_ready": False}),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["is_ready"] is False
+
+
+def test_set_ready_unknown_room_returns_404(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+
+    response = app.resolve(
+        make_event("PUT", "/rooms/ZZZZZZ/players/alice/ready", body={"is_ready": True}),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 404
+
+
+def test_set_ready_non_member_returns_403(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository)
+
+    response = app.resolve(
+        make_event("PUT", f"/rooms/{room.code}/players/stranger/ready", body={"is_ready": True}),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 403
+
+
+def test_get_room_includes_ready_state(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    repository.join_room(room.code, GameMode.COMPETITIVE, "alice", "Alice")
+    repository.set_ready(room.code, "alice", True)
+
+    response = app.resolve(make_event("GET", f"/rooms/{room.code}"), lambda_context)
+
+    body = json.loads(response["body"])
+    alice = next(p for p in body["players"] if p["player_id"] == "alice")
+    creator = next(p for p in body["players"] if p["player_id"] == CREATOR_ID)
+    assert alice["is_ready"] is True
+    assert creator["is_ready"] is False
+
+
 def test_get_room_returns_state(repository, lambda_context, monkeypatch):
     monkeypatch.setattr(rooms_module, "repository", repository)
     room = _create_room(repository, GameMode.COMPETITIVE)

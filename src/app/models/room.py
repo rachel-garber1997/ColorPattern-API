@@ -78,6 +78,13 @@ class Player(BaseModel):
     player_id: str
     display_name: str
     joined_at: str
+    is_ready: bool = False
+
+
+class SetReady(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    is_ready: bool = True
 
 
 class RoomStart(BaseModel):

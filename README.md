@@ -148,17 +148,21 @@ for the full rationale; in short:
 | Item | SK | Notes |
 |---|---|---|
 | Room metadata | `METADATA` | mode, sequence_length, color_pool_size, allow_repeats, max_guesses, created_by, the hidden answer, seed guesses (competitive), ttl |
-| Player | `PLAYER#<playerId>` | also carries `GSI1PK`/`GSI1SK` (sparse index by playerId - not yet wired to an endpoint) |
+| Player | `PLAYER#<playerId>` | also carries `is_ready` (default `false`) and `GSI1PK`/`GSI1SK` (sparse index by playerId - not yet wired to an endpoint) |
 | Started | `STARTED` | written once, when the creator starts the game - blocks any further joins |
 | Guess (coop) | `GUESS#<turn>` | one shared sequence; a conditional put on the turn number serializes concurrent submissions |
 | Guess (competitive) | `GUESS#<playerId>#<turn>` | independent per player, no contention |
 | Result (competitive) | `RESULT#<playerId>` | guess_count, solved_at - one per player who finishes |
 | Solved (coop) | `SOLVED` | written once, the moment the shared guess matches |
 
-No `UpdateItem` calls anywhere - turn order and completion are derived by querying what rows exist,
+Almost no `UpdateItem` calls - turn order and completion are derived by querying what rows exist,
 and every write is either a plain insert or a conditional `Put` (the conditional-put on the next
-`GUESS#<turn>` is what serializes concurrent co-op turn submissions). Every item carries a `ttl`
-(5 days from room creation) so abandoned/finished rooms clean themselves up automatically.
+`GUESS#<turn>` is what serializes concurrent co-op turn submissions). The one deliberate exception
+is `is_ready`: it's a flag on an existing player row that every other client re-polls, not a new
+fact being recorded, so `PUT /rooms/{code}/players/{playerId}/ready` genuinely updates it in place
+via `UpdateItem` rather than forcing an append-only shape onto something that isn't. Every item
+carries a `ttl` (5 days from room creation) so abandoned/finished rooms clean themselves up
+automatically.
 
 **One deliberate gap:** joining checks "how many `PLAYER#` rows exist, reject if already 4" rather
 than claiming from a fixed pool of pre-allocated seats. DynamoDB has no primitive for "insert only
@@ -192,6 +196,12 @@ room started still works (that's just confirming existing membership, not lettin
 Starting has no effect on gameplay readiness - co-op still separately requires the room to be full
 (`RoomNotReadyError`) before anyone can guess; "started" and "full" aren't currently tied together.
 
+**Ready state:** while waiting for the host to start, any player can signal "I'm ready" via
+`PUT /rooms/{code}/players/{playerId}/ready` (body `{"is_ready": true}`, `is_ready` defaults to
+`true` so an empty body also works). It's purely informational for other clients polling
+`GET /rooms/{code}` - the server doesn't require everyone ready before `start` works, and nothing
+resets it if the host starts anyway or if a player later un-readies.
+
 ## API
 
 | Method | Path                  | Auth | Description                                                         |
@@ -200,6 +210,7 @@ Starting has no effect on gameplay readiness - co-op still separately requires t
 | POST   | `/rooms`               | Yes  | Create a room (`mode`, `sequence_length`, `color_pool_size`, `allow_repeats`, `max_guesses`, `player_id`, `display_name`) - the creator is auto-joined |
 | GET    | `/rooms/{code}`        | Yes  | Full room state - players, guesses so far, whose turn, started, is it complete |
 | POST   | `/rooms/{code}/players`| Yes  | Join a room (`mode`, `player_id`, `display_name`) - `404` if `mode` doesn't match the room's actual mode (treated the same as an unknown code), `409` once full or started |
+| PUT    | `/rooms/{code}/players/{playerId}/ready` | Yes | Set this player's ready flag (`is_ready`, default `true`) - `403` if not a member; purely informational, doesn't gate `start` |
 | POST   | `/rooms/{code}/start`  | Yes  | Creator-only (`player_id`): blocks further joins, returns full room state |
 | POST   | `/rooms/{code}/guesses`| Yes  | Submit a guess (`player_id`, `sequence`) - returns colors_correct/correct_spot |
 
@@ -226,6 +237,12 @@ curl -X POST "$API_URL/rooms" -H "x-api-key: $API_KEY" \
 # via the co-op join flow, or vice versa)
 curl -X POST "$API_URL/rooms/F3K9QX/players" -H "x-api-key: $API_KEY" \
   -d '{"mode": "competitive", "player_id": "alice-device-uuid", "display_name": "Alice"}'
+
+# 2b. Alice pings the host that she's ready while everyone waits to start -
+# other clients see this on their next GET /rooms/{code} poll
+curl -X PUT "$API_URL/rooms/F3K9QX/players/alice-device-uuid/ready" -H "x-api-key: $API_KEY" \
+  -d '{"is_ready": true}'
+# => {"player_id": "alice-device-uuid", "display_name": "Alice", "is_ready": true, ...}
 
 # 3. The creator starts the game - no one new can join after this
 curl -X POST "$API_URL/rooms/F3K9QX/start" -H "x-api-key: $API_KEY" \

@@ -145,6 +145,7 @@ class RoomsRepository:
                         "player_id": creator_player_id,
                         "display_name": creator_display_name,
                         "joined_at": now,
+                        "is_ready": False,
                         "ttl": ttl,
                         "GSI1PK": creator_player_id,
                         "GSI1SK": now,
@@ -188,6 +189,7 @@ class RoomsRepository:
                 player_id=existing["player_id"],
                 display_name=existing["display_name"],
                 joined_at=existing["joined_at"],
+                is_ready=bool(existing.get("is_ready", False)),
             )
 
         if self._table.get_item(Key={"PK": pk, "SK": "STARTED"}).get("Item") is not None:
@@ -213,6 +215,7 @@ class RoomsRepository:
             "player_id": player_id,
             "display_name": display_name,
             "joined_at": now,
+            "is_ready": False,
             "ttl": ttl,
             # Sparse GSI1: only PLAYER# items carry these, so GSI1 holds
             # nothing but room-membership records. Lets a client query
@@ -232,10 +235,46 @@ class RoomsRepository:
                     player_id=existing["player_id"],
                     display_name=existing["display_name"],
                     joined_at=existing["joined_at"],
+                    is_ready=bool(existing.get("is_ready", False)),
                 )
             raise
 
         return Player(player_id=player_id, display_name=display_name, joined_at=now)
+
+    # --- readiness --------------------------------------------------------
+
+    def set_ready(self, code: str, player_id: str, is_ready: bool) -> Player:
+        pk = f"ROOM#{code}"
+        player_sk = f"PLAYER#{player_id}"
+
+        if self._table.get_item(Key={"PK": pk, "SK": "METADATA"}).get("Item") is None:
+            raise RoomNotFoundError(code)
+
+        # A genuine update rather than an append: readiness is a flag on an
+        # existing player row, polled by every other client in the room, not
+        # a new fact being recorded - there's no append-only shape for "is
+        # this player still ready" that wouldn't just be this with extra
+        # steps.
+        try:
+            response = self._table.update_item(
+                Key={"PK": pk, "SK": player_sk},
+                UpdateExpression="SET is_ready = :r",
+                ConditionExpression="attribute_exists(PK)",
+                ExpressionAttributeValues={":r": is_ready},
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise PlayerNotInRoomError(code, player_id) from exc
+            raise
+
+        item = response["Attributes"]
+        return Player(
+            player_id=item["player_id"],
+            display_name=item["display_name"],
+            joined_at=item["joined_at"],
+            is_ready=bool(item.get("is_ready", False)),
+        )
 
     # --- starting -------------------------------------------------------
 
@@ -281,6 +320,7 @@ class RoomsRepository:
                     player_id=i["player_id"],
                     display_name=i["display_name"],
                     joined_at=i["joined_at"],
+                    is_ready=bool(i.get("is_ready", False)),
                 )
                 for i in items
                 if i["SK"].startswith("PLAYER#")
