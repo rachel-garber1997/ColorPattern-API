@@ -89,7 +89,9 @@ curl -s -X POST http://127.0.0.1:3000/rooms \
 
 curl -s -X POST http://127.0.0.1:3000/rooms/<code>/players \
   -H "Content-Type: application/json" -H "x-api-key: local-dev-key" \
-  -d '{"player_id": "alice", "display_name": "Alice"}'
+  -d '{"mode": "competitive", "player_id": "alice", "display_name": "Alice"}'
+# mode must match the room's actual mode - a mismatch (or an unknown code) both
+# return 404, so a competitive room's code can't be probed via the co-op join flow
 
 curl -s http://127.0.0.1:3000/rooms/<code> -H "x-api-key: local-dev-key"
 ```
@@ -197,7 +199,7 @@ Starting has no effect on gameplay readiness - co-op still separately requires t
 | GET    | `/health`             | No   | Liveness + what's actually deployed                                   |
 | POST   | `/rooms`               | Yes  | Create a room (`mode`, `sequence_length`, `color_pool_size`, `allow_repeats`, `max_guesses`, `player_id`, `display_name`) - the creator is auto-joined |
 | GET    | `/rooms/{code}`        | Yes  | Full room state - players, guesses so far, whose turn, started, is it complete |
-| POST   | `/rooms/{code}/players`| Yes  | Join a room (`player_id`, `display_name`) - `409` once full or started |
+| POST   | `/rooms/{code}/players`| Yes  | Join a room (`mode`, `player_id`, `display_name`) - `404` if `mode` doesn't match the room's actual mode (treated the same as an unknown code), `409` once full or started |
 | POST   | `/rooms/{code}/start`  | Yes  | Creator-only (`player_id`): blocks further joins, returns full room state |
 | POST   | `/rooms/{code}/guesses`| Yes  | Submit a guess (`player_id`, `sequence`) - returns colors_correct/correct_spot |
 
@@ -219,9 +221,11 @@ curl -X POST "$API_URL/rooms" -H "x-api-key: $API_KEY" \
   -d '{"mode": "competitive", "sequence_length": 4, "color_pool_size": 6, "player_id": "host-device-uuid", "display_name": "Host"}'
 # => {"code": "F3K9QX", "created_by": "host-device-uuid", "seed_guesses": [...], ...}
 
-# 2. Someone else joins it
+# 2. Someone else joins it - mode must match the room's actual mode, or this 404s
+# exactly like an unknown code would (so a competitive room's code can't be probed
+# via the co-op join flow, or vice versa)
 curl -X POST "$API_URL/rooms/F3K9QX/players" -H "x-api-key: $API_KEY" \
-  -d '{"player_id": "alice-device-uuid", "display_name": "Alice"}'
+  -d '{"mode": "competitive", "player_id": "alice-device-uuid", "display_name": "Alice"}'
 
 # 3. The creator starts the game - no one new can join after this
 curl -X POST "$API_URL/rooms/F3K9QX/start" -H "x-api-key: $API_KEY" \

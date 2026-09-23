@@ -165,7 +165,7 @@ def test_join_room_returns_player(repository, lambda_context, monkeypatch):
         make_event(
             "POST",
             f"/rooms/{room.code}/players",
-            body={"player_id": "alice", "display_name": "Alice"},
+            body={"mode": "coop", "player_id": "alice", "display_name": "Alice"},
         ),
         lambda_context,
     )
@@ -181,7 +181,11 @@ def test_join_room_missing_display_name_returns_400(repository, lambda_context, 
     room = _create_room(repository)
 
     response = app.resolve(
-        make_event("POST", f"/rooms/{room.code}/players", body={"player_id": "alice"}),
+        make_event(
+            "POST",
+            f"/rooms/{room.code}/players",
+            body={"mode": "coop", "player_id": "alice"},
+        ),
         lambda_context,
     )
 
@@ -193,13 +197,13 @@ def test_join_full_room_returns_409(repository, lambda_context, monkeypatch):
     room = _create_room(repository)
     # 3 more on top of the auto-joined creator = 4 total, room full.
     for i in range(3):
-        repository.join_room(room.code, f"p{i}", f"Player {i}")
+        repository.join_room(room.code, GameMode.COOP, f"p{i}", f"Player {i}")
 
     response = app.resolve(
         make_event(
             "POST",
             f"/rooms/{room.code}/players",
-            body={"player_id": "p5", "display_name": "Player 5"},
+            body={"mode": "coop", "player_id": "p5", "display_name": "Player 5"},
         ),
         lambda_context,
     )
@@ -207,10 +211,28 @@ def test_join_full_room_returns_409(repository, lambda_context, monkeypatch):
     assert response["statusCode"] == 409
 
 
+def test_join_room_wrong_mode_returns_404(repository, lambda_context, monkeypatch):
+    # A competitive room's code used through the co-op join flow must look
+    # exactly like a nonexistent code to the caller.
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository, GameMode.COMPETITIVE)
+
+    response = app.resolve(
+        make_event(
+            "POST",
+            f"/rooms/{room.code}/players",
+            body={"mode": "coop", "player_id": "alice", "display_name": "Alice"},
+        ),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 404
+
+
 def test_get_room_returns_state(repository, lambda_context, monkeypatch):
     monkeypatch.setattr(rooms_module, "repository", repository)
     room = _create_room(repository, GameMode.COMPETITIVE)
-    repository.join_room(room.code, "alice", "Alice")
+    repository.join_room(room.code, GameMode.COMPETITIVE, "alice", "Alice")
 
     response = app.resolve(make_event("GET", f"/rooms/{room.code}"), lambda_context)
 
@@ -300,7 +322,7 @@ def test_start_room_by_creator_returns_started_state(repository, lambda_context,
 def test_start_room_by_non_creator_returns_403(repository, lambda_context, monkeypatch):
     monkeypatch.setattr(rooms_module, "repository", repository)
     room = _create_room(repository)
-    repository.join_room(room.code, "alice", "Alice")
+    repository.join_room(room.code, GameMode.COOP, "alice", "Alice")
 
     response = app.resolve(
         make_event("POST", f"/rooms/{room.code}/start", body={"player_id": "alice"}), lambda_context
@@ -318,7 +340,7 @@ def test_join_after_start_returns_409(repository, lambda_context, monkeypatch):
         make_event(
             "POST",
             f"/rooms/{room.code}/players",
-            body={"player_id": "alice", "display_name": "Alice"},
+            body={"mode": "coop", "player_id": "alice", "display_name": "Alice"},
         ),
         lambda_context,
     )

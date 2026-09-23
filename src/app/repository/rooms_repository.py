@@ -167,9 +167,18 @@ class RoomsRepository:
 
     # --- joining --------------------------------------------------------
 
-    def join_room(self, code: str, player_id: str, display_name: str) -> Player:
+    def join_room(self, code: str, mode: GameMode, player_id: str, display_name: str) -> Player:
         pk = f"ROOM#{code}"
         player_sk = f"PLAYER#{player_id}"
+
+        metadata = self._table.get_item(Key={"PK": pk, "SK": "METADATA"}).get("Item")
+        if metadata is None or GameMode(metadata["mode"]) != mode:
+            # A competitive room's code used through the co-op join flow (or
+            # vice versa) must look exactly like a nonexistent code to the
+            # caller - not a different error that would leak "yes, this code
+            # is real, just not for the mode you asked for".
+            raise RoomNotFoundError(code)
+        ttl = int(metadata["ttl"])
 
         existing = self._table.get_item(Key={"PK": pk, "SK": player_sk}).get("Item")
         if existing is not None:
@@ -180,11 +189,6 @@ class RoomsRepository:
                 display_name=existing["display_name"],
                 joined_at=existing["joined_at"],
             )
-
-        metadata = self._table.get_item(Key={"PK": pk, "SK": "METADATA"}).get("Item")
-        if metadata is None:
-            raise RoomNotFoundError(code)
-        ttl = int(metadata["ttl"])
 
         if self._table.get_item(Key={"PK": pk, "SK": "STARTED"}).get("Item") is not None:
             raise RoomAlreadyStartedError(code)

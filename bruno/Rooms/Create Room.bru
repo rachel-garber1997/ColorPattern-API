@@ -38,5 +38,6 @@ script:pre-request {
 script:post-response {
   if (res.getStatus() === 201) {
     bru.setVar("roomCode", res.getBody().code);
+    bru.setVar("roomMode", res.getBody().mode);
   }
 }

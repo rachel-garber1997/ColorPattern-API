@@ -16,6 +16,7 @@ headers {
 
 body:json {
   {
+    "mode": "{{roomMode}}",
     "player_id": "{{playerId}}",
     "display_name": "Alice"
   }
@@ -25,6 +26,8 @@ script:pre-request {
   if (!bru.getVar("roomCode")) {
     throw new Error('roomCode is not set - run "Create Room" first.');
   }
+  // Must match the room's actual mode - a mismatch 404s exactly like an
+  // unknown code would, so this can't be used to probe a room's mode.
   // Only generate one if this collection run hasn't picked one yet, so
   // re-running "Join Room" re-joins the same seat instead of a new one.
   if (!bru.getVar("playerId")) {

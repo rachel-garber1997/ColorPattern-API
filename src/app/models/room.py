@@ -65,6 +65,10 @@ class Room(BaseModel):
 class PlayerJoin(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    # Required so a competitive room's code can't be joined through the
+    # co-op flow (or vice versa) - checked against the room's actual mode
+    # server-side; a mismatch is treated as if the code doesn't exist.
+    mode: GameMode
     # No "#" - that's the delimiter used internally in DynamoDB sort keys.
     player_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     display_name: str = Field(..., min_length=1, max_length=40)

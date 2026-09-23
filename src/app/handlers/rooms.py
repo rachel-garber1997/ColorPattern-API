@@ -78,7 +78,9 @@ def join_room(code: str):
     except ValidationError as exc:
         raise BadRequestError(str(exc)) from exc
 
-    player = repository.join_room(code.upper(), payload.player_id, payload.display_name)
+    player = repository.join_room(
+        code.upper(), payload.mode, payload.player_id, payload.display_name
+    )
     return Response(
         status_code=201,
         content_type=content_types.APPLICATION_JSON,
