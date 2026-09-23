@@ -55,3 +55,19 @@ class GameAlreadyCompleteError(DomainError):
 class GuessLimitReachedError(DomainError):
     def __init__(self, message: str):
         super().__init__(message)
+
+
+class HostCannotLeaveRoomError(DomainError):
+    def __init__(self, code: str, player_id: str):
+        self.code = code
+        self.player_id = player_id
+        super().__init__(
+            f"Player '{player_id}' created room '{code}' and cannot leave it - "
+            "close the room instead"
+        )
+
+
+class CannotLeaveStartedRoomError(DomainError):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(f"Room '{code}' has already started - players can no longer leave")

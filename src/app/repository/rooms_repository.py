@@ -9,8 +9,10 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from app.exceptions import (
+    CannotLeaveStartedRoomError,
     GameAlreadyCompleteError,
     GuessLimitReachedError,
+    HostCannotLeaveRoomError,
     NotRoomCreatorError,
     NotYourTurnError,
     PlayerNotInRoomError,
@@ -275,6 +277,31 @@ class RoomsRepository:
             joined_at=item["joined_at"],
             is_ready=bool(item.get("is_ready", False)),
         )
+
+    # --- leaving --------------------------------------------------------
+
+    def leave_room(self, code: str, player_id: str) -> None:
+        pk = f"ROOM#{code}"
+        metadata = self._table.get_item(Key={"PK": pk, "SK": "METADATA"}).get("Item")
+        if metadata is None:
+            raise RoomNotFoundError(code)
+        if metadata["created_by"] == player_id:
+            # The creator leaving would orphan the room - no one else can
+            # ever call start_room (it's creator-only), so this is a
+            # deliberately different, not-yet-built operation (closing/
+            # deleting the room outright), not a plain leave.
+            raise HostCannotLeaveRoomError(code, player_id)
+        if self._table.get_item(Key={"PK": pk, "SK": "STARTED"}).get("Item") is not None:
+            # Once started, a shrinking player list would shift whose turn
+            # it is (co-op) or who counts toward is_complete (competitive) -
+            # leaving is only safe pre-start, from the waiting room.
+            raise CannotLeaveStartedRoomError(code)
+
+        # A plain delete, not a conditional one: removing a row that's
+        # already gone (never joined, or already left) is a no-op that still
+        # leaves the caller with what they wanted - not a member of this
+        # room - so there's nothing worth a 404/409 over.
+        self._table.delete_item(Key={"PK": pk, "SK": f"PLAYER#{player_id}"})
 
     # --- starting -------------------------------------------------------
 

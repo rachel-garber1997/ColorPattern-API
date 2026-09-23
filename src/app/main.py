@@ -8,9 +8,11 @@ from aws_lambda_powertools.event_handler import APIGatewayHttpResolver, Response
 from aws_lambda_powertools.utilities.typing import LambdaContext
 
 from app.exceptions import (
+    CannotLeaveStartedRoomError,
     DomainError,
     GameAlreadyCompleteError,
     GuessLimitReachedError,
+    HostCannotLeaveRoomError,
     NotRoomCreatorError,
     NotYourTurnError,
     PlayerNotInRoomError,
@@ -65,6 +67,8 @@ def handle_player_not_in_room(ex: PlayerNotInRoomError | NotRoomCreatorError) ->
         NotYourTurnError,
         GameAlreadyCompleteError,
         GuessLimitReachedError,
+        HostCannotLeaveRoomError,
+        CannotLeaveStartedRoomError,
     ]
 )
 def handle_conflict(ex: DomainError) -> Response:

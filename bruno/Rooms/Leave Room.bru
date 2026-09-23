@@ -1,0 +1,20 @@
+meta {
+  name: Leave Room
+  type: http
+  seq: 7
+}
+
+delete {
+  url: {{baseUrl}}/rooms/{{roomCode}}/players/{{playerId}}
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  if (!bru.getVar("roomCode")) {
+    throw new Error('roomCode is not set - run "Create Room" first.');
+  }
+  if (!bru.getVar("playerId")) {
+    throw new Error('playerId is not set - run "Join Room" first.');
+  }
+}

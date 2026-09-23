@@ -4,8 +4,10 @@ import pytest
 from pydantic import ValidationError
 
 from app.exceptions import (
+    CannotLeaveStartedRoomError,
     GameAlreadyCompleteError,
     GuessLimitReachedError,
+    HostCannotLeaveRoomError,
     NotRoomCreatorError,
     NotYourTurnError,
     PlayerNotInRoomError,
@@ -184,6 +186,53 @@ def test_set_ready_non_member_raises(repository):
 
     with pytest.raises(PlayerNotInRoomError):
         repository.set_ready(room.code, "stranger", True)
+
+
+def test_leave_room_removes_player(repository):
+    room = _create_room(repository, GameMode.COOP)
+    _join(repository, room, "alice", "Alice")
+
+    repository.leave_room(room.code, "alice")
+
+    state = repository.get_room(room.code)
+    assert [p.player_id for p in state.players] == [CREATOR_ID]
+    assert state.open_slots == 3
+
+
+def test_leave_room_is_idempotent_for_a_non_member(repository):
+    room = _create_room(repository, GameMode.COOP)
+
+    # "alice" was never a member - leaving is still a no-op success, not an
+    # error, matching DELETE's usual idempotent semantics.
+    repository.leave_room(room.code, "alice")
+
+    assert [p.player_id for p in repository.get_room(room.code).players] == [CREATOR_ID]
+
+
+def test_leave_room_unknown_room_raises(repository):
+    with pytest.raises(RoomNotFoundError):
+        repository.leave_room("ZZZZZZ", "alice")
+
+
+def test_leave_room_by_creator_raises(repository):
+    room = _create_room(repository, GameMode.COOP)
+
+    with pytest.raises(HostCannotLeaveRoomError):
+        repository.leave_room(room.code, CREATOR_ID)
+
+    # The creator is still a member afterward - the attempt was rejected.
+    assert CREATOR_ID in [p.player_id for p in repository.get_room(room.code).players]
+
+
+def test_leave_room_after_started_raises(repository):
+    room = _create_room(repository, GameMode.COOP)
+    _join(repository, room, "alice", "Alice")
+    repository.start_room(room.code, CREATOR_ID)
+
+    with pytest.raises(CannotLeaveStartedRoomError):
+        repository.leave_room(room.code, "alice")
+
+    assert "alice" in [p.player_id for p in repository.get_room(room.code).players]
 
 
 def test_get_room_reflects_joined_players(repository):

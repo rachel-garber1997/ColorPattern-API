@@ -106,6 +106,12 @@ def set_ready(code: str, player_id: str):
     )
 
 
+@router.delete("/rooms/<code>/players/<player_id>")
+def leave_room(code: str, player_id: str):
+    repository.leave_room(code.upper(), player_id)
+    return Response(status_code=204)
+
+
 @router.post("/rooms/<code>/start")
 def start_room(code: str):
     try:

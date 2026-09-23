@@ -312,6 +312,52 @@ def test_get_room_includes_ready_state(repository, lambda_context, monkeypatch):
     assert creator["is_ready"] is False
 
 
+def test_leave_room_removes_player_and_returns_204(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository)
+    repository.join_room(room.code, GameMode.COOP, "alice", "Alice")
+
+    response = app.resolve(
+        make_event("DELETE", f"/rooms/{room.code}/players/alice"), lambda_context
+    )
+
+    assert response["statusCode"] == 204
+    state = repository.get_room(room.code)
+    assert "alice" not in [p.player_id for p in state.players]
+
+
+def test_leave_room_unknown_room_returns_404(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+
+    response = app.resolve(make_event("DELETE", "/rooms/ZZZZZZ/players/alice"), lambda_context)
+
+    assert response["statusCode"] == 404
+
+
+def test_leave_room_by_creator_returns_409(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository)
+
+    response = app.resolve(
+        make_event("DELETE", f"/rooms/{room.code}/players/{CREATOR_ID}"), lambda_context
+    )
+
+    assert response["statusCode"] == 409
+
+
+def test_leave_room_after_started_returns_409(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository)
+    repository.join_room(room.code, GameMode.COOP, "alice", "Alice")
+    repository.start_room(room.code, CREATOR_ID)
+
+    response = app.resolve(
+        make_event("DELETE", f"/rooms/{room.code}/players/alice"), lambda_context
+    )
+
+    assert response["statusCode"] == 409
+
+
 def test_get_room_returns_state(repository, lambda_context, monkeypatch):
     monkeypatch.setattr(rooms_module, "repository", repository)
     room = _create_room(repository, GameMode.COMPETITIVE)

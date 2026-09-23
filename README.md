@@ -202,6 +202,15 @@ Starting has no effect on gameplay readiness - co-op still separately requires t
 `GET /rooms/{code}` - the server doesn't require everyone ready before `start` works, and nothing
 resets it if the host starts anyway or if a player later un-readies.
 
+**Leaving:** a non-creator member can remove themselves from a room via
+`DELETE /rooms/{code}/players/{playerId}` (plain `DeleteItem`, no body) - other clients see them
+disappear from `players` on their next `GET /rooms/{code}` poll. This is deliberately narrower than
+deleting/closing the room outright (not built yet, creator-only): the creator gets `409` from this
+endpoint instead (leaving would orphan the room, since only they can ever call `start`), and so
+does anyone calling it after the room has started (a shrinking roster mid-game would shift co-op
+turn order and competitive's `is_complete` count out from under it). Calling it for a `playerId`
+that was never a member, or already left, is a no-op `204` - same idempotent spirit as rejoining.
+
 ## API
 
 | Method | Path                  | Auth | Description                                                         |
@@ -211,6 +220,7 @@ resets it if the host starts anyway or if a player later un-readies.
 | GET    | `/rooms/{code}`        | Yes  | Full room state - players, guesses so far, whose turn, started, is it complete |
 | POST   | `/rooms/{code}/players`| Yes  | Join a room (`mode`, `player_id`, `display_name`) - `404` if `mode` doesn't match the room's actual mode (treated the same as an unknown code), `409` once full or started |
 | PUT    | `/rooms/{code}/players/{playerId}/ready` | Yes | Set this player's ready flag (`is_ready`, default `true`) - `403` if not a member; purely informational, doesn't gate `start` |
+| DELETE | `/rooms/{code}/players/{playerId}` | Yes | Leave a room (no body) - `204`, idempotent; `409` for the creator or once started |
 | POST   | `/rooms/{code}/start`  | Yes  | Creator-only (`player_id`): blocks further joins, returns full room state |
 | POST   | `/rooms/{code}/guesses`| Yes  | Submit a guess (`player_id`, `sequence`) - returns colors_correct/correct_spot |
 
@@ -243,6 +253,11 @@ curl -X POST "$API_URL/rooms/F3K9QX/players" -H "x-api-key: $API_KEY" \
 curl -X PUT "$API_URL/rooms/F3K9QX/players/alice-device-uuid/ready" -H "x-api-key: $API_KEY" \
   -d '{"is_ready": true}'
 # => {"player_id": "alice-device-uuid", "display_name": "Alice", "is_ready": true, ...}
+
+# 2c. Alice changes her mind and leaves before the game starts - she
+# disappears from `players` on everyone else's next GET /rooms/{code} poll
+curl -X DELETE "$API_URL/rooms/F3K9QX/players/alice-device-uuid" -H "x-api-key: $API_KEY"
+# => 204 No Content
 
 # 3. The creator starts the game - no one new can join after this
 curl -X POST "$API_URL/rooms/F3K9QX/start" -H "x-api-key: $API_KEY" \
