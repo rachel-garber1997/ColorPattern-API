@@ -10,6 +10,10 @@ get {
   auth: none
 }
 
+headers {
+  ~X-Debug-Answer: true
+}
+
 script:pre-request {
   if (!bru.getVar("roomCode")) {
     throw new Error('roomCode is not set - run "Create Room" first.');

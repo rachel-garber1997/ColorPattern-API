@@ -146,3 +146,4 @@ class RoomState(BaseModel):
     solved: bool | None = None  # co-op only
     is_complete: bool
     next_player_id: str | None = None  # co-op only, while not yet complete
+    answer: list[int] | None = None  # dev-only, X-Debug-Answer - see Room.answer

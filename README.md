@@ -290,16 +290,20 @@ curl -X DELETE "$API_URL/rooms/F3K9QX" -H "x-api-key: $API_KEY" \
 # => 204 No Content
 ```
 
-**Debugging:** in **dev only**, sending `X-Debug-Answer: true` on `POST /rooms` returns the secret
-answer in the response's `answer` field (`null` otherwise, and always `null` in prod regardless of
-the header - checked server-side against `STAGE`, not something a client can force). The answer is
-generated once, at room creation, so this is the only endpoint it can be revealed from -
-`POST /rooms/{code}/start` never touches it.
+**Debugging:** in **dev only**, sending `X-Debug-Answer: true` returns the secret answer in the
+response's `answer` field (`null` otherwise, and always `null` in prod regardless of the header -
+checked server-side against `STAGE`, not something a client can force). Honored on `POST /rooms`,
+`GET /rooms/{code}`, and `POST /rooms/{code}/start` - i.e. every endpoint that returns a room's
+full state, not just the one that happens to generate the answer, so any player (not only whoever
+created the room) can reveal it by sending the header on a plain poll.
 
 ```bash
 curl -X POST "$API_URL/rooms" -H "x-api-key: $API_KEY" -H "X-Debug-Answer: true" \
   -d '{"mode": "competitive", "player_id": "host-device-uuid", "display_name": "Host"}'
 # => {"code": "F3K9QX", "answer": [3, 1, 4, 2], ...}   (dev only)
+
+curl "$API_URL/rooms/F3K9QX" -H "x-api-key: $API_KEY" -H "X-Debug-Answer: true"
+# => {"code": "F3K9QX", "answer": [3, 1, 4, 2], ...}   (dev only, same answer, anyone can ask)
 ```
 
 **Scoring rule** (`src/app/utils/scoring.py`): `correct_spot` counts exact index matches;

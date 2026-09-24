@@ -68,7 +68,7 @@ def create_room():
 
 @router.get("/rooms/<code>")
 def get_room(code: str):
-    return repository.get_room(code.upper()).model_dump()
+    return repository.get_room(code.upper(), reveal_answer=_debug_answer_requested()).model_dump()
 
 
 @router.post("/rooms/<code>/players")
@@ -119,7 +119,9 @@ def start_room(code: str):
     except ValidationError as exc:
         raise BadRequestError(str(exc)) from exc
 
-    return repository.start_room(code.upper(), payload.player_id).model_dump()
+    return repository.start_room(
+        code.upper(), payload.player_id, reveal_answer=_debug_answer_requested()
+    ).model_dump()
 
 
 @router.delete("/rooms/<code>")

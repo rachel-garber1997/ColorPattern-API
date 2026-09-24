@@ -531,6 +531,53 @@ def test_create_room_hides_answer_without_debug_header(repository, lambda_contex
     assert json.loads(response["body"])["answer"] is None
 
 
+def test_get_room_reveals_answer_with_debug_header_in_dev(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    monkeypatch.setenv("STAGE", "dev")
+    room = _create_room(repository, GameMode.COMPETITIVE)
+
+    response = app.resolve(
+        make_event("GET", f"/rooms/{room.code}", headers={"X-Debug-Answer": "true"}),
+        lambda_context,
+    )
+
+    body = json.loads(response["body"])
+    assert body["answer"] is not None
+    assert len(body["answer"]) == 4
+
+
+def test_get_room_hides_answer_without_debug_header(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    monkeypatch.setenv("STAGE", "dev")
+    room = _create_room(repository, GameMode.COMPETITIVE)
+
+    response = app.resolve(make_event("GET", f"/rooms/{room.code}"), lambda_context)
+
+    assert json.loads(response["body"])["answer"] is None
+
+
+def test_start_room_reveals_answer_with_debug_header_in_dev(
+    repository, lambda_context, monkeypatch
+):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    monkeypatch.setenv("STAGE", "dev")
+    room = _create_room(repository, GameMode.COOP)
+
+    response = app.resolve(
+        make_event(
+            "POST",
+            f"/rooms/{room.code}/start",
+            body={"player_id": CREATOR_ID},
+            headers={"X-Debug-Answer": "true"},
+        ),
+        lambda_context,
+    )
+
+    body = json.loads(response["body"])
+    assert body["answer"] is not None
+    assert len(body["answer"]) == 4
+
+
 def test_create_room_reveals_answer_with_debug_header_in_dev(
     repository, lambda_context, monkeypatch
 ):

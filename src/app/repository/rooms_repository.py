@@ -305,7 +305,7 @@ class RoomsRepository:
 
     # --- starting -------------------------------------------------------
 
-    def start_room(self, code: str, player_id: str) -> RoomState:
+    def start_room(self, code: str, player_id: str, reveal_answer: bool = False) -> RoomState:
         pk = f"ROOM#{code}"
         metadata = self._table.get_item(Key={"PK": pk, "SK": "METADATA"}).get("Item")
         if metadata is None:
@@ -328,7 +328,7 @@ class RoomsRepository:
             # Already started (the creator-only check above means this can
             # only be the same creator re-triggering start) - idempotent.
 
-        return self.get_room(code)
+        return self.get_room(code, reveal_answer=reveal_answer)
 
     # --- closing ----------------------------------------------------------
 
@@ -351,7 +351,7 @@ class RoomsRepository:
 
     # --- reading ----------------------------------------------------------
 
-    def get_room(self, code: str) -> RoomState:
+    def get_room(self, code: str, reveal_answer: bool = False) -> RoomState:
         pk = f"ROOM#{code}"
         items = self._query_partition(pk)
 
@@ -433,6 +433,7 @@ class RoomsRepository:
             solved=solved,
             is_complete=is_complete,
             next_player_id=next_player_id,
+            answer=[int(v) for v in metadata["answer"]] if reveal_answer else None,
         )
 
     def _query_partition(self, pk: str) -> list[dict]:

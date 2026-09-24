@@ -589,3 +589,31 @@ def test_create_room_reveals_answer_when_requested(repository, dynamodb_resource
 
     real_answer = _room_answer(dynamodb_resource, room.code)
     assert room.answer == real_answer
+
+
+def test_get_room_hides_answer_by_default(repository):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+
+    assert repository.get_room(room.code).answer is None
+
+
+def test_get_room_reveals_answer_when_requested(repository, dynamodb_resource):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+
+    state = repository.get_room(room.code, reveal_answer=True)
+
+    assert state.answer == _room_answer(dynamodb_resource, room.code)
+
+
+def test_start_room_hides_answer_by_default(repository):
+    room = _create_room(repository, GameMode.COOP)
+
+    assert repository.start_room(room.code, CREATOR_ID).answer is None
+
+
+def test_start_room_reveals_answer_when_requested(repository, dynamodb_resource):
+    room = _create_room(repository, GameMode.COOP)
+
+    state = repository.start_room(room.code, CREATOR_ID, reveal_answer=True)
+
+    assert state.answer == _room_answer(dynamodb_resource, room.code)
