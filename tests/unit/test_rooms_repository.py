@@ -235,6 +235,39 @@ def test_leave_room_after_started_raises(repository):
     assert "alice" in [p.player_id for p in repository.get_room(room.code).players]
 
 
+def test_close_room_by_creator_removes_everything(repository, dynamodb_resource):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    _join(repository, room, "alice", "Alice")
+    answer = _room_answer(dynamodb_resource, room.code)
+    repository.submit_guess(room.code, CREATOR_ID, answer)
+
+    repository.close_room(room.code, CREATOR_ID)
+
+    with pytest.raises(RoomNotFoundError):
+        repository.get_room(room.code)
+    table = dynamodb_resource.Table(os.environ["TABLE_NAME"])
+    remaining = table.query(
+        KeyConditionExpression=repo_module.Key("PK").eq(f"ROOM#{room.code}")
+    ).get("Items", [])
+    assert remaining == []
+
+
+def test_close_room_by_non_creator_raises(repository):
+    room = _create_room(repository, GameMode.COOP)
+    _join(repository, room, "alice", "Alice")
+
+    with pytest.raises(NotRoomCreatorError):
+        repository.close_room(room.code, "alice")
+
+    # Nothing was torn down by the rejected attempt.
+    assert repository.get_room(room.code) is not None
+
+
+def test_close_unknown_room_raises(repository):
+    with pytest.raises(RoomNotFoundError):
+        repository.close_room("ZZZZZZ", CREATOR_ID)
+
+
 def test_get_room_reflects_joined_players(repository):
     room = _create_room(repository, GameMode.COMPETITIVE)
     _join(repository, room, "alice", "Alice")

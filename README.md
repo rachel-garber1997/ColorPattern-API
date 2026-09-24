@@ -205,11 +205,20 @@ resets it if the host starts anyway or if a player later un-readies.
 **Leaving:** a non-creator member can remove themselves from a room via
 `DELETE /rooms/{code}/players/{playerId}` (plain `DeleteItem`, no body) - other clients see them
 disappear from `players` on their next `GET /rooms/{code}` poll. This is deliberately narrower than
-deleting/closing the room outright (not built yet, creator-only): the creator gets `409` from this
+deleting/closing the room outright (creator-only, see below): the creator gets `409` from this
 endpoint instead (leaving would orphan the room, since only they can ever call `start`), and so
 does anyone calling it after the room has started (a shrinking roster mid-game would shift co-op
 turn order and competitive's `is_complete` count out from under it). Calling it for a `playerId`
 that was never a member, or already left, is a no-op `204` - same idempotent spirit as rejoining.
+
+**Closing:** only the creator can close a room outright, via `DELETE /rooms/{code}` (body
+`{"player_id": ...}`, checked against `created_by` the same way `start` is - `403` for anyone
+else). Unlike leaving, this tears down the *entire* partition - metadata, every player, every
+guess/result, the started/solved markers - not just one player's row, since it ends the room for
+everyone in it. Every other member's next `GET /rooms/{code}` (or any other call against that
+code) gets a `404` identical to an unknown room, which is how a client is expected to notice the
+room is gone and return to its own home screen. `404` if the room (or a room with that code) never
+existed or is already closed.
 
 ## API
 
@@ -222,6 +231,7 @@ that was never a member, or already left, is a no-op `204` - same idempotent spi
 | PUT    | `/rooms/{code}/players/{playerId}/ready` | Yes | Set this player's ready flag (`is_ready`, default `true`) - `403` if not a member; purely informational, doesn't gate `start` |
 | DELETE | `/rooms/{code}/players/{playerId}` | Yes | Leave a room (no body) - `204`, idempotent; `409` for the creator or once started |
 | POST   | `/rooms/{code}/start`  | Yes  | Creator-only (`player_id`): blocks further joins, returns full room state |
+| DELETE | `/rooms/{code}`       | Yes  | Creator-only (`player_id`): closes the room, deleting everything in it - `403` for anyone else |
 | POST   | `/rooms/{code}/guesses`| Yes  | Submit a guess (`player_id`, `sequence`) - returns colors_correct/correct_spot |
 
 ```bash
@@ -271,6 +281,13 @@ curl -X POST "$API_URL/rooms/F3K9QX/guesses" -H "x-api-key: $API_KEY" \
 
 # 5. Check room state any time
 curl "$API_URL/rooms/F3K9QX" -H "x-api-key: $API_KEY"
+
+# 6. The creator closes the room outright - this deletes everything, not
+# just their own membership; everyone else's next call against F3K9QX
+# (poll, guess, whatever) now 404s exactly like the code never existed
+curl -X DELETE "$API_URL/rooms/F3K9QX" -H "x-api-key: $API_KEY" \
+  -d '{"player_id": "host-device-uuid"}'
+# => 204 No Content
 ```
 
 **Debugging:** in **dev only**, sending `X-Debug-Answer: true` on `POST /rooms` returns the secret

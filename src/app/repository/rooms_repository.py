@@ -330,6 +330,25 @@ class RoomsRepository:
 
         return self.get_room(code)
 
+    # --- closing ----------------------------------------------------------
+
+    def close_room(self, code: str, player_id: str) -> None:
+        pk = f"ROOM#{code}"
+        metadata = self._table.get_item(Key={"PK": pk, "SK": "METADATA"}).get("Item")
+        if metadata is None:
+            raise RoomNotFoundError(code)
+        if metadata["created_by"] != player_id:
+            raise NotRoomCreatorError(code, player_id)
+
+        # Unlike leave_room's single delete_item, this tears down the whole
+        # partition - metadata, every player, every guess/result/started/
+        # solved marker - since closing ends the room for everyone in it,
+        # not just one player's membership.
+        items = self._query_partition(pk)
+        with self._table.batch_writer() as batch:
+            for item in items:
+                batch.delete_item(Key={"PK": item["PK"], "SK": item["SK"]})
+
     # --- reading ----------------------------------------------------------
 
     def get_room(self, code: str) -> RoomState:

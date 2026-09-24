@@ -93,6 +93,12 @@ class RoomStart(BaseModel):
     player_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 
+class RoomClose(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    player_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
 class GuessSubmit(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

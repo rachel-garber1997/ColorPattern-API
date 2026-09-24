@@ -21,10 +21,14 @@ class RoomAlreadyStartedError(DomainError):
 
 
 class NotRoomCreatorError(DomainError):
+    """Raised for any creator-only action (starting or closing a room)."""
+
     def __init__(self, code: str, player_id: str):
         self.code = code
         self.player_id = player_id
-        super().__init__(f"Player '{player_id}' did not create room '{code}' and cannot start it")
+        super().__init__(
+            f"Player '{player_id}' did not create room '{code}' and cannot perform this action"
+        )
 
 
 class RoomNotReadyError(DomainError):

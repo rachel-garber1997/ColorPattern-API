@@ -1,0 +1,30 @@
+meta {
+  name: Close Room
+  type: http
+  seq: 8
+}
+
+delete {
+  url: {{baseUrl}}/rooms/{{roomCode}}
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "player_id": "{{hostPlayerId}}"
+  }
+}
+
+script:pre-request {
+  if (!bru.getVar("roomCode")) {
+    throw new Error('roomCode is not set - run "Create Room" first.');
+  }
+  if (!bru.getVar("hostPlayerId")) {
+    throw new Error('hostPlayerId is not set - run "Create Room" first.');
+  }
+}

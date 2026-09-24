@@ -358,6 +358,45 @@ def test_leave_room_after_started_returns_409(repository, lambda_context, monkey
     assert response["statusCode"] == 409
 
 
+def test_close_room_by_creator_returns_204(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository)
+    repository.join_room(room.code, GameMode.COOP, "alice", "Alice")
+
+    response = app.resolve(
+        make_event("DELETE", f"/rooms/{room.code}", body={"player_id": CREATOR_ID}),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 204
+    follow_up = app.resolve(make_event("GET", f"/rooms/{room.code}"), lambda_context)
+    assert follow_up["statusCode"] == 404
+
+
+def test_close_room_by_non_creator_returns_403(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository)
+    repository.join_room(room.code, GameMode.COOP, "alice", "Alice")
+
+    response = app.resolve(
+        make_event("DELETE", f"/rooms/{room.code}", body={"player_id": "alice"}),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 403
+
+
+def test_close_room_unknown_room_returns_404(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+
+    response = app.resolve(
+        make_event("DELETE", "/rooms/ZZZZZZ", body={"player_id": CREATOR_ID}),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 404
+
+
 def test_get_room_returns_state(repository, lambda_context, monkeypatch):
     monkeypatch.setattr(rooms_module, "repository", repository)
     room = _create_room(repository, GameMode.COMPETITIVE)
