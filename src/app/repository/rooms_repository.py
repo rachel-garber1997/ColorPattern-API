@@ -158,6 +158,7 @@ class RoomsRepository:
                         "display_name": creator_display_name,
                         "joined_at": now,
                         "is_ready": False,
+                        "hidden_from_list": False,
                         "ttl": ttl,
                         "GSI1PK": creator_player_id,
                         "GSI1SK": now,
@@ -249,6 +250,7 @@ class RoomsRepository:
             "display_name": display_name,
             "joined_at": now,
             "is_ready": False,
+            "hidden_from_list": False,
             "ttl": ttl,
             # Sparse GSI1: only PLAYER# items carry these, so GSI1 holds
             # nothing but room-membership records. Lets a client query
@@ -294,6 +296,40 @@ class RoomsRepository:
                 UpdateExpression="SET is_ready = :r",
                 ConditionExpression="attribute_exists(PK)",
                 ExpressionAttributeValues={":r": is_ready},
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise PlayerNotInRoomError(code, player_id) from exc
+            raise
+
+        item = response["Attributes"]
+        return Player(
+            player_id=item["player_id"],
+            display_name=item["display_name"],
+            joined_at=item["joined_at"],
+            is_ready=bool(item.get("is_ready", False)),
+        )
+
+    def set_hidden(self, code: str, player_id: str, hidden: bool) -> Player:
+        pk = f"ROOM#{code}"
+        player_sk = f"PLAYER#{player_id}"
+
+        if self._table.get_item(Key={"PK": pk, "SK": "METADATA"}).get("Item") is None:
+            raise RoomNotFoundError(code)
+
+        # Same shape as set_ready above: a flag on this player's own row,
+        # never read by anyone but this same player's own
+        # list_rooms_for_player query - it doesn't touch the room's shared
+        # state (other players, guesses, results) at all, which is the
+        # whole point: declutter this one player's "my games" list without
+        # taking away what everyone else can still see.
+        try:
+            response = self._table.update_item(
+                Key={"PK": pk, "SK": player_sk},
+                UpdateExpression="SET hidden_from_list = :h",
+                ConditionExpression="attribute_exists(PK)",
+                ExpressionAttributeValues={":h": hidden},
                 ReturnValues="ALL_NEW",
             )
         except ClientError as exc:
@@ -424,6 +460,11 @@ class RoomsRepository:
                 player_id=i["player_id"],
                 guess_count=int(i["guess_count"]),
                 solved_at=i["solved_at"],
+                # Rooms whose results were written before `solved` existed
+                # don't have the attribute - treat them as wins, matching
+                # what "finishing" meant before a loss could write RESULT#
+                # at all.
+                solved=bool(i.get("solved", True)),
             )
             for i in items
             if i["SK"].startswith("RESULT#")
@@ -476,7 +517,10 @@ class RoomsRepository:
         first, via GSI1 (sparse - only PLAYER# items carry GSI1PK/GSI1SK,
         so this never touches any other item type). Backs the "my games"
         list - waiting to start / in progress / done are all derivable from
-        a RoomSummary's `started`/`is_complete` client-side.
+        a RoomSummary's `started`/`is_complete` client-side. Rooms this
+        player has hidden via set_hidden() are skipped - this is the one
+        place that flag has any effect; it's invisible to everyone else and
+        doesn't touch the room itself.
         """
         memberships = self._table.query(
             IndexName="GSI1",
@@ -487,6 +531,8 @@ class RoomsRepository:
 
         summaries: list[RoomSummary] = []
         for item in memberships:
+            if bool(item.get("hidden_from_list", False)):
+                continue
             code = item["PK"].removeprefix("ROOM#")
             try:
                 state = self.get_room(code)
@@ -604,13 +650,20 @@ class RoomsRepository:
                 ) from exc
             raise
 
-        if correct_spot == sequence_length:
+        solved = correct_spot == sequence_length
+        # A player who uses every allowed guess without solving it still
+        # counts as "finished" for is_complete's purposes - otherwise a
+        # room with one player who never solves it could never complete,
+        # even though there's nothing left for them to do. `solved=False`
+        # distinguishes a loss from a win for the leaderboard.
+        if solved or turn >= max_guesses:
             result_item = {
                 "PK": pk,
                 "SK": f"RESULT#{player_id}",
                 "player_id": player_id,
                 "guess_count": turn,
                 "solved_at": now,
+                "solved": solved,
                 "ttl": ttl,
             }
             self._table.put_item(Item=result_item, ConditionExpression="attribute_not_exists(PK)")

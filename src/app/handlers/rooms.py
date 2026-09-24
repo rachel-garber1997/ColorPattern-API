@@ -9,7 +9,15 @@ from aws_lambda_powertools.event_handler.api_gateway import Router
 from aws_lambda_powertools.event_handler.exceptions import BadRequestError
 from pydantic import ValidationError
 
-from app.models.room import GuessSubmit, PlayerJoin, RoomClose, RoomCreate, RoomStart, SetReady
+from app.models.room import (
+    GuessSubmit,
+    PlayerJoin,
+    RoomClose,
+    RoomCreate,
+    RoomStart,
+    SetHidden,
+    SetReady,
+)
 from app.repository.rooms_repository import RoomsRepository
 
 logger = Logger()
@@ -99,6 +107,24 @@ def set_ready(code: str, player_id: str):
         raise BadRequestError(str(exc)) from exc
 
     player = repository.set_ready(code.upper(), player_id, payload.is_ready)
+    return Response(
+        status_code=200,
+        content_type=content_types.APPLICATION_JSON,
+        body=player.model_dump_json(),
+    )
+
+
+@router.put("/rooms/<code>/players/<player_id>/hidden")
+def set_hidden(code: str, player_id: str):
+    try:
+        # A body is optional here too - hidden defaults to true, so a
+        # client can just PUT with no body to hide it.
+        raw_body = router.current_event.json_body if router.current_event.body else {}
+        payload = SetHidden.model_validate(raw_body)
+    except ValidationError as exc:
+        raise BadRequestError(str(exc)) from exc
+
+    player = repository.set_hidden(code.upper(), player_id, payload.hidden)
     return Response(
         status_code=200,
         content_type=content_types.APPLICATION_JSON,

@@ -87,6 +87,16 @@ class SetReady(BaseModel):
     is_ready: bool = True
 
 
+class SetHidden(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Purely a per-player display preference for GET /players/{playerId}/rooms
+    # - never affects the shared room (other players, is_complete, results
+    # all stay exactly as they were). Defaults true so PUT .../hidden with no
+    # body means "hide it", matching SetReady's default-true convention.
+    hidden: bool = True
+
+
 class RoomStart(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -122,6 +132,10 @@ class PlayerResult(BaseModel):
     player_id: str
     guess_count: int
     solved_at: str
+    # True if this guess_count'th guess actually solved it; False means the
+    # player used every allowed guess without solving - still "finished" for
+    # is_complete's purposes, just not a win.
+    solved: bool = True
 
 
 class RoomSummary(BaseModel):

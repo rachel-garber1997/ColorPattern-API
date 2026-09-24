@@ -538,8 +538,47 @@ def test_competitive_guess_limit_is_enforced(repository, dynamodb_resource):
     repository.submit_guess(room.code, CREATOR_ID, wrong)
     repository.submit_guess(room.code, CREATOR_ID, wrong)
 
-    with pytest.raises(GuessLimitReachedError):
+    # The 2nd (final allowed) guess already wrote an unsolved RESULT# for
+    # this player - see test_exhausting_guesses_without_winning_still_
+    # finishes_player - so a 3rd attempt hits GameAlreadyCompleteError
+    # (checked first) rather than a guess-limit-specific error.
+    with pytest.raises(GameAlreadyCompleteError):
         repository.submit_guess(room.code, CREATOR_ID, wrong)
+
+
+def test_exhausting_guesses_without_winning_still_finishes_player(repository, dynamodb_resource):
+    # A player who uses every allowed guess without solving it still counts
+    # as "finished" - otherwise a room could never complete just because
+    # someone never solved it.
+    room = _create_room(repository, GameMode.COMPETITIVE, max_guesses=2)
+    wrong = _shifted(_room_answer(dynamodb_resource, room.code), 6)
+
+    repository.submit_guess(room.code, CREATOR_ID, wrong)
+    repository.submit_guess(room.code, CREATOR_ID, wrong)
+
+    state = repository.get_room(room.code)
+    assert len(state.results) == 1
+    assert state.results[0].player_id == CREATOR_ID
+    assert state.results[0].solved is False
+    assert state.results[0].guess_count == 2
+    # A single-player room where that player exhausted their guesses is a
+    # complete game, same as if they'd solved it.
+    assert state.is_complete is True
+
+    # Now that they have a result, any further guess is rejected the same
+    # way it would be after a genuine win.
+    with pytest.raises(GameAlreadyCompleteError):
+        repository.submit_guess(room.code, CREATOR_ID, wrong)
+
+
+def test_winning_result_is_marked_solved(repository, dynamodb_resource):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    answer = _room_answer(dynamodb_resource, room.code)
+
+    repository.submit_guess(room.code, CREATOR_ID, answer)
+
+    state = repository.get_room(room.code)
+    assert state.results[0].solved is True
 
 
 def test_coop_guess_limit_is_enforced(repository, dynamodb_resource):
@@ -707,3 +746,47 @@ def test_list_rooms_for_player_skips_closed_rooms(repository):
 
 def test_list_rooms_for_player_with_no_rooms_is_empty(repository):
     assert repository.list_rooms_for_player("nobody") == []
+
+
+def test_set_hidden_removes_room_from_list(repository):
+    room = _create_room(repository, GameMode.COOP)
+    assert len(repository.list_rooms_for_player(CREATOR_ID)) == 1
+
+    repository.set_hidden(room.code, CREATOR_ID, True)
+
+    assert repository.list_rooms_for_player(CREATOR_ID) == []
+
+
+def test_set_hidden_only_affects_that_players_own_list(repository):
+    room = _create_room(repository, GameMode.COOP)
+    _join(repository, room, "alice", "Alice")
+
+    repository.set_hidden(room.code, CREATOR_ID, True)
+
+    # The creator hid it for themselves - alice still sees it, and the room
+    # itself (players, everything) is completely untouched.
+    assert repository.list_rooms_for_player(CREATOR_ID) == []
+    assert len(repository.list_rooms_for_player("alice")) == 1
+    state = repository.get_room(room.code)
+    assert len(state.players) == 2
+
+
+def test_set_hidden_can_be_reversed(repository):
+    room = _create_room(repository, GameMode.COOP)
+    repository.set_hidden(room.code, CREATOR_ID, True)
+
+    repository.set_hidden(room.code, CREATOR_ID, False)
+
+    assert len(repository.list_rooms_for_player(CREATOR_ID)) == 1
+
+
+def test_set_hidden_unknown_room_raises(repository):
+    with pytest.raises(RoomNotFoundError):
+        repository.set_hidden("ZZZZZZ", CREATOR_ID, True)
+
+
+def test_set_hidden_non_member_raises(repository):
+    room = _create_room(repository, GameMode.COOP)
+
+    with pytest.raises(PlayerNotInRoomError):
+        repository.set_hidden(room.code, "stranger", True)

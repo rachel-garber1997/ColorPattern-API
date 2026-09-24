@@ -148,18 +148,20 @@ for the full rationale; in short:
 | Item | SK | Notes |
 |---|---|---|
 | Room metadata | `METADATA` | mode, sequence_length, color_pool_size, allow_repeats, max_guesses, created_by, the hidden answer, seed guesses (competitive), ttl |
-| Player | `PLAYER#<playerId>` | also carries `is_ready` (default `false`) and `GSI1PK`/`GSI1SK` (sparse index by playerId - not yet wired to an endpoint) |
-| Started | `STARTED` | written once, when the creator starts the game - blocks any further joins |
+| Player | `PLAYER#<playerId>` | also carries `is_ready` (default `false`), `hidden_from_list` (default `false`), and `GSI1PK`/`GSI1SK` (sparse index by playerId, backs `GET /players/{playerId}/rooms`) |
+| Started | `STARTED` | written once, when the creator starts the game - blocks any further joins (co-op only, see "Creator / starting" below) |
 | Guess (coop) | `GUESS#<turn>` | one shared sequence; a conditional put on the turn number serializes concurrent submissions |
 | Guess (competitive) | `GUESS#<playerId>#<turn>` | independent per player, no contention |
-| Result (competitive) | `RESULT#<playerId>` | guess_count, solved_at - one per player who finishes |
+| Result (competitive) | `RESULT#<playerId>` | guess_count, solved_at, solved - one per player who *finishes*, whether they solved it or ran out of guesses |
 | Solved (coop) | `SOLVED` | written once, the moment the shared guess matches |
 
 Almost no `UpdateItem` calls - turn order and completion are derived by querying what rows exist,
 and every write is either a plain insert or a conditional `Put` (the conditional-put on the next
-`GUESS#<turn>` is what serializes concurrent co-op turn submissions). The one deliberate exception
-is `is_ready`: it's a flag on an existing player row that every other client re-polls, not a new
-fact being recorded, so `PUT /rooms/{code}/players/{playerId}/ready` genuinely updates it in place
+`GUESS#<turn>` is what serializes concurrent co-op turn submissions). The deliberate exceptions are
+`is_ready` and `hidden_from_list`: both are flags on an existing player row re-read by clients (the
+first by every other player polling, the second only by that same player's own room list), not a
+new fact being recorded, so `PUT /rooms/{code}/players/{playerId}/ready` and `.../hidden` genuinely
+update them in place
 via `UpdateItem` rather than forcing an append-only shape onto something that isn't. Every item
 carries a `ttl` (5 days from room creation) so abandoned/finished rooms clean themselves up
 automatically.
@@ -231,19 +233,34 @@ room is gone and return to its own home screen. `404` if the room (or a room wit
 existed or is already closed.
 
 **Completion:** a competitive room's `is_complete` is `true` once every player *who actually
-joined* has finished - it does **not** require the room to be full. Two friends who both finish is
-a complete game, not a stuck one waiting for two more seats that were never going to fill. Once
-complete, `join_room` rejects any further joins with `409` (`RoomAlreadyCompleteError`) - the game
-is over, so there's nothing left to join. Co-op's completion is unchanged: `is_complete` tracks
-`solved`, true only once the shared sequence is actually guessed correctly (running out of
-`max_guesses` unsolved currently leaves it incomplete forever, a known gap, not this round's
-scope).
+joined* has *finished* - it does **not** require the room to be full. Two friends who both finish
+is a complete game, not a stuck one waiting for two more seats that were never going to fill.
+"Finished" means the player either solved it or used every one of their `max_guesses` without
+solving it - either way, `submit_guess` writes their `RESULT#` (with `solved: true` or `false`
+respectively) the moment they're done, since a room with a player who can never solve it would
+otherwise never complete. Once complete, `join_room` rejects any further joins with `409`
+(`RoomAlreadyCompleteError`) - the game is over, so there's nothing left to join. Co-op's
+completion is unchanged: `is_complete` tracks `solved`, true only once the shared sequence is
+actually guessed correctly (running out of `max_guesses` unsolved currently leaves it incomplete
+forever, a known gap - co-op's single shared sequence doesn't split into a per-player "did *they*
+finish" the way competitive's does, so the same fix doesn't directly carry over).
 
 **Room history:** `GET /players/{playerId}/rooms` lists every room a given `player_id` has ever
 joined (via a sparse GSI on the player-membership rows), most recently joined first, each with
 just enough to sort it into a "waiting to start / in progress / done" list (`started`,
 `is_complete`, `players_count`) without pulling its full guess history. Rooms that have since
-closed or expired (5-day TTL) are silently skipped rather than erroring the whole list.
+closed or expired (5-day TTL) are silently skipped rather than erroring the whole list, and so are
+any this player has hidden (see below).
+
+**Hiding:** a player who's finished but is still waiting on others (or who just wants to declutter
+their own list) can remove a room from their own `GET /players/{playerId}/rooms` without affecting
+anyone else, via `PUT /rooms/{code}/players/{playerId}/hidden` (body `{"hidden": true}`, defaults
+to `true` so an empty body also works). This is purely a display preference on that one player's
+own membership row - it never touches the room, its guesses/results, or what any other player
+sees; their own score stays visible to everyone else regardless. Unlike leaving or closing, hiding
+works at any point (before or after the room starts or completes) and doesn't require the room to
+still be joinable - there's nothing destructive about it to gate. Pass `{"hidden": false}` to
+un-hide it.
 
 ## API
 
@@ -255,6 +272,7 @@ closed or expired (5-day TTL) are silently skipped rather than erroring the whol
 | GET    | `/players/{playerId}/rooms` | Yes | Every room this player has joined, most recent first - just enough to list waiting/in-progress/done |
 | POST   | `/rooms/{code}/players`| Yes  | Join a room (`mode`, `player_id`, `display_name`) - `404` if `mode` doesn't match the room's actual mode (treated the same as an unknown code), `409` once full, or once started (co-op), or once complete (competitive) |
 | PUT    | `/rooms/{code}/players/{playerId}/ready` | Yes | Set this player's ready flag (`is_ready`, default `true`) - `403` if not a member; purely informational, doesn't gate `start` |
+| PUT    | `/rooms/{code}/players/{playerId}/hidden` | Yes | Hide (or un-hide) this room from this player's own `GET /players/{playerId}/rooms` (`hidden`, default `true`) - `403` if not a member; never affects the room itself or anyone else |
 | DELETE | `/rooms/{code}/players/{playerId}` | Yes | Leave a room (no body) - `204`, idempotent; `409` for the creator or once started |
 | POST   | `/rooms/{code}/start`  | Yes  | Creator-only (`player_id`): returns full room state; blocks further joins in co-op, not in competitive |
 | DELETE | `/rooms/{code}`       | Yes  | Creator-only (`player_id`): closes the room, deleting everything in it - `403` for anyone else |

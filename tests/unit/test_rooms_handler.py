@@ -415,6 +415,45 @@ def test_list_rooms_for_player_empty_when_none_joined(repository, lambda_context
     assert json.loads(response["body"])["rooms"] == []
 
 
+def test_set_hidden_removes_room_from_players_list(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository)
+
+    response = app.resolve(
+        make_event("PUT", f"/rooms/{room.code}/players/{CREATOR_ID}/hidden", body={"hidden": True}),
+        lambda_context,
+    )
+    assert response["statusCode"] == 200
+
+    listed = app.resolve(make_event("GET", f"/players/{CREATOR_ID}/rooms"), lambda_context)
+    assert json.loads(listed["body"])["rooms"] == []
+
+
+def test_set_hidden_defaults_to_true_without_a_body(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository)
+
+    response = app.resolve(
+        make_event("PUT", f"/rooms/{room.code}/players/{CREATOR_ID}/hidden"), lambda_context
+    )
+
+    assert response["statusCode"] == 200
+    listed = app.resolve(make_event("GET", f"/players/{CREATOR_ID}/rooms"), lambda_context)
+    assert json.loads(listed["body"])["rooms"] == []
+
+
+def test_set_hidden_non_member_returns_403(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository)
+
+    response = app.resolve(
+        make_event("PUT", f"/rooms/{room.code}/players/stranger/hidden", body={"hidden": True}),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 403
+
+
 def test_close_room_by_creator_returns_204(repository, lambda_context, monkeypatch):
     monkeypatch.setattr(rooms_module, "repository", repository)
     room = _create_room(repository)
@@ -527,6 +566,28 @@ def test_submit_guess_wrong_length_returns_400(repository, lambda_context, monke
     )
 
     assert response["statusCode"] == 400
+
+
+def test_exhausting_guesses_marks_room_complete(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository, GameMode.COMPETITIVE, max_guesses=1)
+    answer = repository.get_room(room.code, reveal_answer=True).answer
+    wrong = [(v % 6) + 1 for v in answer]  # cyclic shift - guaranteed to differ everywhere
+
+    response = app.resolve(
+        make_event(
+            "POST",
+            f"/rooms/{room.code}/guesses",
+            body={"player_id": CREATOR_ID, "sequence": wrong},
+        ),
+        lambda_context,
+    )
+    assert response["statusCode"] == 201
+
+    state = app.resolve(make_event("GET", f"/rooms/{room.code}"), lambda_context)
+    body = json.loads(state["body"])
+    assert body["is_complete"] is True
+    assert body["results"][0]["solved"] is False
 
 
 def test_start_room_by_creator_returns_started_state(repository, lambda_context, monkeypatch):
