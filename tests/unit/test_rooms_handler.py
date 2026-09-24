@@ -358,6 +358,63 @@ def test_leave_room_after_started_returns_409(repository, lambda_context, monkey
     assert response["statusCode"] == 409
 
 
+def test_competitive_join_allowed_after_start_returns_201(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    repository.start_room(room.code, CREATOR_ID)
+
+    response = app.resolve(
+        make_event(
+            "POST",
+            f"/rooms/{room.code}/players",
+            body={"mode": "competitive", "player_id": "alice", "display_name": "Alice"},
+        ),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 201
+
+
+def test_competitive_join_rejected_once_complete_returns_409(
+    repository, lambda_context, monkeypatch
+):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    answer = repository.get_room(room.code, reveal_answer=True).answer
+    repository.submit_guess(room.code, CREATOR_ID, answer)
+
+    response = app.resolve(
+        make_event(
+            "POST",
+            f"/rooms/{room.code}/players",
+            body={"mode": "competitive", "player_id": "alice", "display_name": "Alice"},
+        ),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 409
+
+
+def test_list_rooms_for_player_returns_rooms(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository, GameMode.COOP)
+
+    response = app.resolve(make_event("GET", f"/players/{CREATOR_ID}/rooms"), lambda_context)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert [r["code"] for r in body["rooms"]] == [room.code]
+
+
+def test_list_rooms_for_player_empty_when_none_joined(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+
+    response = app.resolve(make_event("GET", "/players/nobody/rooms"), lambda_context)
+
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["rooms"] == []
+
+
 def test_close_room_by_creator_returns_204(repository, lambda_context, monkeypatch):
     monkeypatch.setattr(rooms_module, "repository", repository)
     room = _create_room(repository)

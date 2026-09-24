@@ -1,0 +1,17 @@
+meta {
+  name: List My Rooms
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{baseUrl}}/players/{{playerId}}/rooms
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  if (!bru.getVar("playerId")) {
+    throw new Error('playerId is not set - run "Join Room" (or "Create Room") first.');
+  }
+}

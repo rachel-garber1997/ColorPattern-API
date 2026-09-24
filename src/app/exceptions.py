@@ -20,6 +20,12 @@ class RoomAlreadyStartedError(DomainError):
         super().__init__(f"Room '{code}' has already started and is no longer joinable")
 
 
+class RoomAlreadyCompleteError(DomainError):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(f"Room '{code}' has already finished and is no longer joinable")
+
+
 class NotRoomCreatorError(DomainError):
     """Raised for any creator-only action (starting or closing a room)."""
 

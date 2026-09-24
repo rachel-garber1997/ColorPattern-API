@@ -135,6 +135,12 @@ def close_room(code: str):
     return Response(status_code=204)
 
 
+@router.get("/players/<player_id>/rooms")
+def list_rooms_for_player(player_id: str):
+    summaries = repository.list_rooms_for_player(player_id)
+    return {"rooms": [s.model_dump() for s in summaries]}
+
+
 @router.post("/rooms/<code>/guesses")
 def submit_guess(code: str):
     try:

@@ -11,6 +11,7 @@ from app.exceptions import (
     NotRoomCreatorError,
     NotYourTurnError,
     PlayerNotInRoomError,
+    RoomAlreadyCompleteError,
     RoomAlreadyStartedError,
     RoomFullError,
     RoomNotFoundError,
@@ -343,6 +344,41 @@ def test_room_complete_once_every_player_finishes(repository, dynamodb_resource)
     assert repository.get_room(room.code).is_complete is True
 
 
+def test_room_complete_without_being_full(repository, dynamodb_resource):
+    # A competitive room doesn't need every seat filled to be "done" - two
+    # friends playing to completion is a finished game, not a stuck one.
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    _join(repository, room, "alice", "Alice")
+    answer = _room_answer(dynamodb_resource, room.code)
+
+    repository.submit_guess(room.code, CREATOR_ID, answer)
+    assert repository.get_room(room.code).is_complete is False
+
+    repository.submit_guess(room.code, "alice", answer)
+    assert repository.get_room(room.code).is_complete is True
+
+
+def test_competitive_join_allowed_after_start(repository):
+    # Unlike co-op, starting a competitive room doesn't lock it - a friend
+    # can still join hours later as long as the game isn't finished.
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    repository.start_room(room.code, CREATOR_ID)
+
+    player = _join(repository, room, "alice", "Alice")
+
+    assert player.player_id == "alice"
+
+
+def test_competitive_join_rejected_once_complete(repository, dynamodb_resource):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    answer = _room_answer(dynamodb_resource, room.code)
+    repository.submit_guess(room.code, CREATOR_ID, answer)
+    assert repository.get_room(room.code).is_complete is True
+
+    with pytest.raises(RoomAlreadyCompleteError):
+        _join(repository, room, "alice", "Alice")
+
+
 def test_guess_by_non_member_raises(repository):
     room = _create_room(repository, GameMode.COMPETITIVE)
 
@@ -617,3 +653,57 @@ def test_start_room_reveals_answer_when_requested(repository, dynamodb_resource)
     state = repository.start_room(room.code, CREATOR_ID, reveal_answer=True)
 
     assert state.answer == _room_answer(dynamodb_resource, room.code)
+
+
+def test_list_rooms_for_player_includes_every_room_joined(repository):
+    room1 = _create_room(repository, GameMode.COMPETITIVE)
+    room2 = _create_room(repository, GameMode.COOP)
+    _join(repository, room1, "alice", "Alice")
+    _join(repository, room2, "alice", "Alice")
+    # A room alice never joined shouldn't show up in her list.
+    _create_room(repository, GameMode.COMPETITIVE)
+
+    summaries = repository.list_rooms_for_player("alice")
+
+    codes = {s.code for s in summaries}
+    assert codes == {room1.code, room2.code}
+
+
+def test_list_rooms_for_player_orders_most_recently_joined_first(repository):
+    room1 = _create_room(repository, GameMode.COOP)
+    room2 = _create_room(repository, GameMode.COOP)
+    _join(repository, room1, "alice", "Alice")
+    _join(repository, room2, "alice", "Alice")
+
+    summaries = repository.list_rooms_for_player("alice")
+
+    assert [s.code for s in summaries] == [room2.code, room1.code]
+
+
+def test_list_rooms_for_player_reflects_started_and_complete(repository, dynamodb_resource):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    answer = _room_answer(dynamodb_resource, room.code)
+
+    waiting = repository.list_rooms_for_player(CREATOR_ID)[0]
+    assert waiting.started is False
+    assert waiting.is_complete is False
+
+    repository.start_room(room.code, CREATOR_ID)
+    in_progress = repository.list_rooms_for_player(CREATOR_ID)[0]
+    assert in_progress.started is True
+    assert in_progress.is_complete is False
+
+    repository.submit_guess(room.code, CREATOR_ID, answer)
+    done = repository.list_rooms_for_player(CREATOR_ID)[0]
+    assert done.is_complete is True
+
+
+def test_list_rooms_for_player_skips_closed_rooms(repository):
+    room = _create_room(repository, GameMode.COOP)
+    repository.close_room(room.code, CREATOR_ID)
+
+    assert repository.list_rooms_for_player(CREATOR_ID) == []
+
+
+def test_list_rooms_for_player_with_no_rooms_is_empty(repository):
+    assert repository.list_rooms_for_player("nobody") == []

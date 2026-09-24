@@ -16,12 +16,22 @@ from app.exceptions import (
     NotRoomCreatorError,
     NotYourTurnError,
     PlayerNotInRoomError,
+    RoomAlreadyCompleteError,
     RoomAlreadyStartedError,
     RoomFullError,
     RoomNotFoundError,
     RoomNotReadyError,
 )
-from app.models.room import GameMode, Guess, Player, PlayerResult, Room, RoomState, SeedGuess
+from app.models.room import (
+    GameMode,
+    Guess,
+    Player,
+    PlayerResult,
+    Room,
+    RoomState,
+    RoomSummary,
+    SeedGuess,
+)
 from app.utils.room_codes import generate_room_code
 from app.utils.scoring import score_guess
 
@@ -194,12 +204,33 @@ class RoomsRepository:
                 is_ready=bool(existing.get("is_ready", False)),
             )
 
-        if self._table.get_item(Key={"PK": pk, "SK": "STARTED"}).get("Item") is not None:
-            raise RoomAlreadyStartedError(code)
-
         current_players = self._table.query(
             KeyConditionExpression=Key("PK").eq(pk) & Key("SK").begins_with("PLAYER#"),
         ).get("Items", [])
+
+        if mode == GameMode.COOP:
+            # Co-op's turn order is a shared sequence over the current
+            # member list (players[turn % len(players)]) and guessing
+            # requires the room to already be full - a player joining
+            # mid-game would shift whose turn every existing guess
+            # "belongs to". Blocking joins the moment the room starts
+            # sidesteps that entirely; relaxing it is a bigger redesign
+            # than this mode needs right now.
+            if self._table.get_item(Key={"PK": pk, "SK": "STARTED"}).get("Item") is not None:
+                raise RoomAlreadyStartedError(code)
+        else:
+            # Competitive players guess independently - a late joiner just
+            # starts their own turn-1 whenever they show up, so the only
+            # thing that should ever stop a join is the game being over
+            # (everyone who's currently in it has already finished). This
+            # is what makes "host starts, texts the code, friends trickle
+            # in over the next few hours" actually work.
+            results = self._table.query(
+                KeyConditionExpression=Key("PK").eq(pk) & Key("SK").begins_with("RESULT#"),
+            ).get("Items", [])
+            if current_players and len(results) == len(current_players):
+                raise RoomAlreadyCompleteError(code)
+
         # Checking the count and then writing isn't perfectly atomic (two
         # brand-new players joining in the same instant could both pass this
         # check when the room has exactly one seat left), but DynamoDB has
@@ -403,7 +434,11 @@ class RoomsRepository:
 
         if mode == GameMode.COMPETITIVE:
             solved = None
-            is_complete = is_full and len(results) == len(players)
+            # Not gated on is_full: a competitive room doesn't need every
+            # seat filled to be "done" - it's done once every player who
+            # actually joined has finished, however many that turned out
+            # to be (2 friends playing is a complete game, not a stuck one).
+            is_complete = bool(players) and len(results) == len(players)
             next_player_id = None
         else:
             solved = is_solved
@@ -435,6 +470,43 @@ class RoomsRepository:
             next_player_id=next_player_id,
             answer=[int(v) for v in metadata["answer"]] if reveal_answer else None,
         )
+
+    def list_rooms_for_player(self, player_id: str, limit: int = 50) -> list[RoomSummary]:
+        """Every room this player has ever joined, most recently joined
+        first, via GSI1 (sparse - only PLAYER# items carry GSI1PK/GSI1SK,
+        so this never touches any other item type). Backs the "my games"
+        list - waiting to start / in progress / done are all derivable from
+        a RoomSummary's `started`/`is_complete` client-side.
+        """
+        memberships = self._table.query(
+            IndexName="GSI1",
+            KeyConditionExpression=Key("GSI1PK").eq(player_id),
+            ScanIndexForward=False,
+            Limit=limit,
+        ).get("Items", [])
+
+        summaries: list[RoomSummary] = []
+        for item in memberships:
+            code = item["PK"].removeprefix("ROOM#")
+            try:
+                state = self.get_room(code)
+            except RoomNotFoundError:
+                # Expired (TTL) or closed since this player joined it -
+                # nothing to show for a room that no longer exists.
+                continue
+            summaries.append(
+                RoomSummary(
+                    code=state.code,
+                    mode=state.mode,
+                    created_by=state.created_by,
+                    created_at=state.created_at,
+                    players_count=len(state.players),
+                    max_players=MAX_PLAYERS,
+                    started=state.started,
+                    is_complete=state.is_complete,
+                )
+            )
+        return summaries
 
     def _query_partition(self, pk: str) -> list[dict]:
         items: list[dict] = []

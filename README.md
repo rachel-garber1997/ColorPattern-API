@@ -189,12 +189,22 @@ than silently writing more rows. It doesn't mark anyone as "lost" or affect `is_
 
 **Creator / starting:** `POST /rooms` requires `player_id`/`display_name` for the creator, who is
 auto-joined as the room's first player and recorded as `created_by`. Only that player can call
-`POST /rooms/{code}/start` (`403` for anyone else); once started, `join_room` rejects any *new*
-player with `409`, even if seats remain open - `is_full` and `started` are independent, and a host
-can start a room that never filled up. Rejoining as someone who was already a member before the
-room started still works (that's just confirming existing membership, not letting someone new in).
-Starting has no effect on gameplay readiness - co-op still separately requires the room to be full
-(`RoomNotReadyError`) before anyone can guess; "started" and "full" aren't currently tied together.
+`POST /rooms/{code}/start` (`403` for anyone else). What starting does to *joining* differs by
+mode:
+
+- **Co-op** locks the room the moment it starts - `join_room` rejects any *new* player with `409`,
+  even if seats remain open. Its turn order is a shared sequence over the current member list, so
+  a player joining mid-game would shift whose turn every existing guess "belongs to"; blocking
+  joins at start avoids that entirely. `is_full` and `started` are still independent otherwise - a
+  host can start a room that never filled up, and co-op separately requires the room to be full
+  (`RoomNotReadyError`) before anyone can guess.
+- **Competitive** stays joinable after starting, for as long as the game isn't complete (see
+  below) - each player guesses independently, so a late joiner just starts their own turn 1
+  whenever they show up. This is what makes "host starts, texts the code, friends trickle in over
+  the next few hours" work: nobody has to coordinate being online at the same moment.
+
+Rejoining as someone who was already a member works in both modes (that's just confirming existing
+membership, not letting someone new in).
 
 **Ready state:** while waiting for the host to start, any player can signal "I'm ready" via
 `PUT /rooms/{code}/players/{playerId}/ready` (body `{"is_ready": true}`, `is_ready` defaults to
@@ -220,6 +230,21 @@ code) gets a `404` identical to an unknown room, which is how a client is expect
 room is gone and return to its own home screen. `404` if the room (or a room with that code) never
 existed or is already closed.
 
+**Completion:** a competitive room's `is_complete` is `true` once every player *who actually
+joined* has finished - it does **not** require the room to be full. Two friends who both finish is
+a complete game, not a stuck one waiting for two more seats that were never going to fill. Once
+complete, `join_room` rejects any further joins with `409` (`RoomAlreadyCompleteError`) - the game
+is over, so there's nothing left to join. Co-op's completion is unchanged: `is_complete` tracks
+`solved`, true only once the shared sequence is actually guessed correctly (running out of
+`max_guesses` unsolved currently leaves it incomplete forever, a known gap, not this round's
+scope).
+
+**Room history:** `GET /players/{playerId}/rooms` lists every room a given `player_id` has ever
+joined (via a sparse GSI on the player-membership rows), most recently joined first, each with
+just enough to sort it into a "waiting to start / in progress / done" list (`started`,
+`is_complete`, `players_count`) without pulling its full guess history. Rooms that have since
+closed or expired (5-day TTL) are silently skipped rather than erroring the whole list.
+
 ## API
 
 | Method | Path                  | Auth | Description                                                         |
@@ -227,10 +252,11 @@ existed or is already closed.
 | GET    | `/health`             | No   | Liveness + what's actually deployed                                   |
 | POST   | `/rooms`               | Yes  | Create a room (`mode`, `sequence_length`, `color_pool_size`, `allow_repeats`, `max_guesses`, `player_id`, `display_name`) - the creator is auto-joined |
 | GET    | `/rooms/{code}`        | Yes  | Full room state - players, guesses so far, whose turn, started, is it complete |
-| POST   | `/rooms/{code}/players`| Yes  | Join a room (`mode`, `player_id`, `display_name`) - `404` if `mode` doesn't match the room's actual mode (treated the same as an unknown code), `409` once full or started |
+| GET    | `/players/{playerId}/rooms` | Yes | Every room this player has joined, most recent first - just enough to list waiting/in-progress/done |
+| POST   | `/rooms/{code}/players`| Yes  | Join a room (`mode`, `player_id`, `display_name`) - `404` if `mode` doesn't match the room's actual mode (treated the same as an unknown code), `409` once full, or once started (co-op), or once complete (competitive) |
 | PUT    | `/rooms/{code}/players/{playerId}/ready` | Yes | Set this player's ready flag (`is_ready`, default `true`) - `403` if not a member; purely informational, doesn't gate `start` |
 | DELETE | `/rooms/{code}/players/{playerId}` | Yes | Leave a room (no body) - `204`, idempotent; `409` for the creator or once started |
-| POST   | `/rooms/{code}/start`  | Yes  | Creator-only (`player_id`): blocks further joins, returns full room state |
+| POST   | `/rooms/{code}/start`  | Yes  | Creator-only (`player_id`): returns full room state; blocks further joins in co-op, not in competitive |
 | DELETE | `/rooms/{code}`       | Yes  | Creator-only (`player_id`): closes the room, deleting everything in it - `403` for anyone else |
 | POST   | `/rooms/{code}/guesses`| Yes  | Submit a guess (`player_id`, `sequence`) - returns colors_correct/correct_spot |
 
@@ -269,10 +295,16 @@ curl -X PUT "$API_URL/rooms/F3K9QX/players/alice-device-uuid/ready" -H "x-api-ke
 curl -X DELETE "$API_URL/rooms/F3K9QX/players/alice-device-uuid" -H "x-api-key: $API_KEY"
 # => 204 No Content
 
-# 3. The creator starts the game - no one new can join after this
+# 3. The creator starts the game - for competitive this does NOT lock the
+# room; it's still fine for someone else to join hours later (step 3b)
 curl -X POST "$API_URL/rooms/F3K9QX/start" -H "x-api-key: $API_KEY" \
   -d '{"player_id": "host-device-uuid"}'
 # => {"started": true, "started_at": "...", ...}
+
+# 3b. A friend joins after start, having only just seen the texted code -
+# fine for competitive, would 409 for co-op
+curl -X POST "$API_URL/rooms/F3K9QX/players" -H "x-api-key: $API_KEY" \
+  -d '{"mode": "competitive", "player_id": "bob-device-uuid", "display_name": "Bob"}'
 
 # 4. Guess
 curl -X POST "$API_URL/rooms/F3K9QX/guesses" -H "x-api-key: $API_KEY" \
@@ -281,6 +313,11 @@ curl -X POST "$API_URL/rooms/F3K9QX/guesses" -H "x-api-key: $API_KEY" \
 
 # 5. Check room state any time
 curl "$API_URL/rooms/F3K9QX" -H "x-api-key: $API_KEY"
+
+# 5b. Or check every room a player has joined, to show a waiting/
+# in-progress/done list without fetching each one's full guess history
+curl "$API_URL/players/alice-device-uuid/rooms" -H "x-api-key: $API_KEY"
+# => {"rooms": [{"code": "F3K9QX", "started": true, "is_complete": false, ...}]}
 
 # 6. The creator closes the room outright - this deletes everything, not
 # just their own membership; everyone else's next call against F3K9QX

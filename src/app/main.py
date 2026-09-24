@@ -16,6 +16,7 @@ from app.exceptions import (
     NotRoomCreatorError,
     NotYourTurnError,
     PlayerNotInRoomError,
+    RoomAlreadyCompleteError,
     RoomAlreadyStartedError,
     RoomFullError,
     RoomNotFoundError,
@@ -63,6 +64,7 @@ def handle_player_not_in_room(ex: PlayerNotInRoomError | NotRoomCreatorError) ->
     [
         RoomFullError,
         RoomAlreadyStartedError,
+        RoomAlreadyCompleteError,
         RoomNotReadyError,
         NotYourTurnError,
         GameAlreadyCompleteError,

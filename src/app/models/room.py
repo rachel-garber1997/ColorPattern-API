@@ -124,6 +124,21 @@ class PlayerResult(BaseModel):
     solved_at: str
 
 
+class RoomSummary(BaseModel):
+    """One row of GET /players/{playerId}/rooms - just enough to sort a
+    room into a waiting/in-progress/done list without pulling its full
+    guess history and seed guesses."""
+
+    code: str
+    mode: GameMode
+    created_by: str
+    created_at: str
+    players_count: int
+    max_players: int
+    started: bool
+    is_complete: bool
+
+
 class RoomState(BaseModel):
     """Full room view returned by GET /rooms/{code}."""
 
