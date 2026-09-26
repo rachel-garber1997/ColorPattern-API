@@ -817,6 +817,23 @@ def test_list_rooms_for_player_coop_finishes_and_wins_together(repository, dynam
     assert summary.did_current_player_win is True
 
 
+def test_list_rooms_for_player_coop_finishes_and_loses_together(repository, dynamodb_resource):
+    # A team that runs out of guesses shares the loss just as much as a win -
+    # "My Games" must never badge this "You Won" for any of them.
+    room = _create_room(repository, GameMode.COOP, max_guesses=2)
+    _fill_room(repository, room)
+    wrong = _shifted(_room_answer(dynamodb_resource, room.code), 6)
+
+    repository.submit_guess(room.code, CREATOR_ID, wrong)
+    repository.submit_guess(room.code, "player0", wrong)
+
+    for player_id in [CREATOR_ID, "player0", "player1", "player2"]:
+        summary = repository.list_rooms_for_player(player_id)[0]
+        assert summary.is_complete is True
+        assert summary.has_current_player_finished is True
+        assert summary.did_current_player_win is False
+
+
 def test_list_rooms_for_player_skips_closed_rooms(repository):
     room = _create_room(repository, GameMode.COOP)
     repository.close_room(room.code, CREATOR_ID)

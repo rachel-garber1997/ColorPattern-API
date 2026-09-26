@@ -607,12 +607,12 @@ class RoomsRepository:
         """Whether `player_id` has personally finished this room, and - only
         once the whole room is complete - whether they're one of its
         (possibly tied) best finishers. Co-op has no per-player split, so a
-        player "finishes" exactly when the room does, and there's no loss
-        state yet (see README's co-op completion gap), so a complete co-op
-        room is always a win for everyone in it.
+        player "finishes" exactly when the room does, and the team's shared
+        `solved` (win or loss) is every player's own outcome too - there's
+        no sense in which one teammate "wins" a co-op round the others lose.
         """
         if state.mode != GameMode.COMPETITIVE:
-            return state.is_complete, (True if state.is_complete else None)
+            return state.is_complete, (state.solved if state.is_complete else None)
 
         my_result = next((r for r in state.results if r.player_id == player_id), None)
         has_finished = my_result is not None
