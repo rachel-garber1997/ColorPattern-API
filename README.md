@@ -198,7 +198,7 @@ already uses.
 
 | Item | PK | SK | Notes |
 |---|---|---|---|
-| Identity | `PROFILE#<playerId>` | `IDENTITY` | this player's own permanent, shareable `friend_code` - created lazily on first request, the same value forever after |
+| Identity | `PROFILE#<playerId>` | `IDENTITY` | this player's own shareable `friend_code` - created lazily on first request, stable until this player regenerates it |
 | Friend-code lookup | `FRIENDCODE#<code>` | `PROFILE` | reverse index: redeeming a code looks up the `player_id` it belongs to |
 | Friendship | `PROFILE#<playerId>` | `FRIEND#<friendPlayerId>` | this player's own copy of the friendship - `nickname` (nullable), `added_at` |
 
@@ -210,9 +210,21 @@ until explicitly deleted (or forever, if never removed).
 has to accept. The redeemer picks a `nickname` for their new friend; the other side gets a friendship
 row too, but with `nickname: null`, since they never typed one - there's nothing honest to default it
 to (there's no shared "real name" anywhere in this API; `display_name` only ever exists scoped to one
-room). Each side's `nickname` is independent from then on - renaming or removing a friend
-(`PUT`/`DELETE .../friends/{friendPlayerId}`) only ever touches the caller's own row, same as
-`hidden_from_list` on a room never touches what anyone else sees.
+room). Each side's `nickname` is independent from then on, and renaming one
+(`PUT .../friends/{friendPlayerId}`) only ever touches the caller's own row, same as
+`hidden_from_list` on a room never touches what anyone else sees. Removing a friend
+(`DELETE .../friends/{friendPlayerId}`) is different: it's mutual, the same way becoming friends was -
+deleting your copy of the friendship deletes theirs too, so a friendship can't outlive one side's
+decision to end it.
+
+**Regenerating a code instead of blocking:** a `friend_code` is long-lived, not one-time-use, which
+means a leaked or widely-shared copy could let someone spam a player with repeated (idempotent, so
+harmless, but still annoying) add-friend attempts. Rather than a block/ban list, `POST
+/players/{playerId}/friend-code/regenerate` lets a player "change their address" instead: it
+invalidates the current code (deleting its `FRIENDCODE#` reverse-lookup row - redeeming it afterward
+404s the same as any other unknown code) and issues a new one in its place. Existing friendships are
+completely unaffected, since a friendship is keyed by `player_id`, not by the code that happened to
+introduce it - the code is only ever consulted once, at redemption time.
 
 **No account recovery:** since `player_id` is just a client-generated UUID with nothing behind it, a
 friend who gets a new phone or reinstalls loses their old identity for good - their `player_id`
@@ -355,11 +367,12 @@ reference to it - once nothing can reach it any more, there's no reason to wait.
 | POST   | `/rooms/{code}/start`  | Yes  | Creator-only (`player_id`): returns full room state; blocks further joins in co-op, not in competitive |
 | DELETE | `/rooms/{code}`       | Yes  | Creator-only (`player_id`): closes the room, deleting everything in it - `403` for anyone else |
 | POST   | `/rooms/{code}/guesses`| Yes  | Submit a guess (`player_id`, `sequence`) - returns colors_correct/correct_spot |
-| POST   | `/players/{playerId}/friend-code` | Yes | Get (creating on first call) this player's permanent, shareable friend code |
+| POST   | `/players/{playerId}/friend-code` | Yes | Get (creating on first call) this player's shareable friend code |
+| POST   | `/players/{playerId}/friend-code/regenerate` | Yes | Invalidate the current friend code and issue a new one - existing friendships are unaffected |
 | POST   | `/players/{playerId}/friends` | Yes | Redeem someone's friend code (`friend_code`, `nickname`) - `201`, makes both players friends immediately; `404` unknown code, `400` your own code |
 | GET    | `/players/{playerId}/friends` | Yes | This player's friends, alphabetical by nickname (or player_id if unnamed) |
 | PUT    | `/players/{playerId}/friends/{friendPlayerId}` | Yes | Rename a friend (`nickname`) - only this player's own copy of the friendship; `404` if not friends |
-| DELETE | `/players/{playerId}/friends/{friendPlayerId}` | Yes | Remove a friend (no body) - `204`, idempotent, unilateral (doesn't affect their side) |
+| DELETE | `/players/{playerId}/friends/{friendPlayerId}` | Yes | Remove a friend (no body) - `204`, idempotent, mutual (removes both sides' copies of the friendship) |
 | POST   | `/rooms/{code}/invites` | Yes | Invite a friend to this room (`player_id` inviter, `friend_player_id` invitee) - `403` if inviter isn't a member, `400` if not friends, `409` if already in the room |
 | GET    | `/players/{playerId}/invites` | Yes | Every pending invite addressed to this player, most recent first |
 | POST   | `/rooms/{code}/invites/{inviteePlayerId}/accept` | Yes | Accept an invite (`display_name`) - joins the room via the same rules `POST /rooms/{code}/players` uses, then clears the invite; `404` if no such invite |

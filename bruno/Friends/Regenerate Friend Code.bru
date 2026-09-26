@@ -1,0 +1,26 @@
+meta {
+  name: Regenerate Friend Code
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/players/{{friendAlicePlayerId}}/friend-code/regenerate
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  // Invalidates alice's current friendCode (redeeming it afterward 404s)
+  // and issues a new one - her existing friendships (e.g. with bob, from
+  // "Add Friend") are untouched either way.
+  if (!bru.getVar("friendAlicePlayerId")) {
+    throw new Error('friendAlicePlayerId is not set - run "Get Friend Code" first.');
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    bru.setVar("friendCode", res.getBody().friend_code);
+  }
+}

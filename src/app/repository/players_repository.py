@@ -33,10 +33,11 @@ class PlayersRepository:
     # --- friend code ------------------------------------------------------
 
     def get_or_create_friend_code(self, player_id: str) -> str:
-        """A player's own code is permanent and lazily created on first
-        request, then always the same afterwards - there's no "regenerate"
-        concept, since the whole point is something stable enough to put on
-        a QR code you might show the same friend more than once.
+        """A player's own code is lazily created on first request. It's
+        long-lived (something stable enough to put on a QR code you might
+        show the same friend more than once), but not permanent - see
+        regenerate_friend_code below for why a player might want to replace
+        it.
         """
         pk = f"PROFILE#{player_id}"
         existing = self._table.get_item(Key={"PK": pk, "SK": "IDENTITY"}).get("Item")
@@ -44,12 +45,61 @@ class PlayersRepository:
             return str(existing["friend_code"])
 
         now = _now_iso()
+        code = self._reserve_new_friend_code(player_id)
+        try:
+            self._table.put_item(
+                Item={"PK": pk, "SK": "IDENTITY", "friend_code": code, "created_at": now},
+                ConditionExpression="attribute_not_exists(PK)",
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            # This player's IDENTITY was created by a concurrent request in
+            # the instant since our lookup above - the reverse-lookup row
+            # this call just reserved is simply never read (nothing points
+            # at it, since IDENTITY holds the code everyone actually uses),
+            # so it's harmless to leave behind. Hand back whichever code won.
+            return str(
+                self._table.get_item(Key={"PK": pk, "SK": "IDENTITY"})["Item"]["friend_code"]
+            )
+        return code
+
+    def regenerate_friend_code(self, player_id: str) -> str:
+        """Invalidates this player's current friend_code (if any) and issues
+        a new one in its place - existing friendships are completely
+        unaffected, since a friendship is keyed by player_id, not by the
+        code that happened to introduce it (the code is only ever consulted
+        once, at redemption time, to look up whose it is). This is the
+        deliberate alternative to a block list: a leaked or spammed code
+        stops working the moment a new one is issued, without touching who's
+        already a friend - "change my address," not "ban this person."
+        """
+        pk = f"PROFILE#{player_id}"
+        existing = self._table.get_item(Key={"PK": pk, "SK": "IDENTITY"}).get("Item")
+        old_code = str(existing["friend_code"]) if existing is not None else None
+
+        new_code = self._reserve_new_friend_code(player_id)
+        now = _now_iso()
+        # Unconditional, unlike get_or_create_friend_code's - this call's
+        # whole point is to overwrite whatever code was there before.
+        self._table.put_item(
+            Item={"PK": pk, "SK": "IDENTITY", "friend_code": new_code, "created_at": now}
+        )
+
+        if old_code is not None:
+            self._table.delete_item(Key={"PK": f"FRIENDCODE#{old_code}", "SK": "PROFILE"})
+        return new_code
+
+    def _reserve_new_friend_code(self, player_id: str) -> str:
+        """Generates a fresh code and reserves the reverse-lookup row
+        (code -> player_id) pointing at it, retrying on a collision. Doesn't
+        touch the player's own IDENTITY row - callers decide separately
+        whether that's a conditional first-write or an unconditional
+        overwrite.
+        """
         for _ in range(CODE_GENERATION_ATTEMPTS):
             code = generate_room_code()
             try:
-                # Reserve the code first (reverse lookup: code -> player_id).
-                # Reserving before writing IDENTITY means a collision is
-                # caught here, before this player's own row is ever touched.
                 self._table.put_item(
                     Item={"PK": f"FRIENDCODE#{code}", "SK": "PROFILE", "player_id": player_id},
                     ConditionExpression="attribute_not_exists(PK)",
@@ -58,24 +108,6 @@ class PlayersRepository:
                 if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
                     continue  # code collision - try another one
                 raise
-
-            try:
-                self._table.put_item(
-                    Item={"PK": pk, "SK": "IDENTITY", "friend_code": code, "created_at": now},
-                    ConditionExpression="attribute_not_exists(PK)",
-                )
-            except ClientError as exc:
-                if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
-                    raise
-                # This player's IDENTITY was created by a concurrent request
-                # in the instant since our lookup above - the reverse-lookup
-                # row this call just reserved is simply never read (nothing
-                # points at it, since IDENTITY holds the code everyone
-                # actually uses), so it's harmless to leave behind. Hand back
-                # whichever code won.
-                return str(
-                    self._table.get_item(Key={"PK": pk, "SK": "IDENTITY"})["Item"]["friend_code"]
-                )
             else:
                 return code
 
@@ -170,10 +202,14 @@ class PlayersRepository:
         )
 
     def remove_friend(self, player_id: str, friend_player_id: str) -> None:
-        # Plain delete, same philosophy as leave_room: removing a friendship
-        # that's already gone is a no-op, not an error. Unilateral by
-        # design - this only ever touches the caller's own row, so
-        # unfriending someone doesn't require or notify them.
+        # Mutual, same as becoming friends was: removing one side's copy
+        # removes the other's too, so a friendship can't outlive one party's
+        # decision to end it. Plain deletes, same philosophy as leave_room -
+        # removing a friendship that's already (partly or fully) gone is a
+        # no-op, not an error.
         self._table.delete_item(
             Key={"PK": f"PROFILE#{player_id}", "SK": f"FRIEND#{friend_player_id}"}
+        )
+        self._table.delete_item(
+            Key={"PK": f"PROFILE#{friend_player_id}", "SK": f"FRIEND#{player_id}"}
         )

@@ -37,6 +37,12 @@ def get_friend_code(player_id: str):
     return {"friend_code": code}
 
 
+@router.post("/players/<player_id>/friend-code/regenerate")
+def regenerate_friend_code(player_id: str):
+    code = repository.regenerate_friend_code(player_id)
+    return {"friend_code": code}
+
+
 @router.post("/players/<player_id>/friends")
 def add_friend(player_id: str):
     try:

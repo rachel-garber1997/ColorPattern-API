@@ -18,6 +18,53 @@ def test_different_players_get_different_codes(players_repository):
     assert alice_code != bob_code
 
 
+def test_regenerate_friend_code_returns_a_different_code(players_repository):
+    old_code = players_repository.get_or_create_friend_code("alice")
+
+    new_code = players_repository.regenerate_friend_code("alice")
+
+    assert new_code != old_code
+    assert players_repository.get_or_create_friend_code("alice") == new_code
+
+
+def test_regenerate_friend_code_invalidates_the_old_code(players_repository):
+    old_code = players_repository.get_or_create_friend_code("alice")
+    players_repository.regenerate_friend_code("alice")
+
+    with pytest.raises(FriendCodeNotFoundError):
+        players_repository.add_friend("bob", old_code, nickname="Alice")
+
+
+def test_regenerate_friend_code_new_code_is_redeemable(players_repository):
+    new_code = players_repository.regenerate_friend_code("alice")
+
+    friend = players_repository.add_friend("bob", new_code, nickname="Alice")
+
+    assert friend.player_id == "alice"
+
+
+def test_regenerate_friend_code_does_not_affect_existing_friendships(players_repository):
+    old_code = players_repository.get_or_create_friend_code("alice")
+    players_repository.add_friend("bob", old_code, nickname="Alice")
+
+    # Alice regenerates her code (e.g. bob turned out to be a spammer using
+    # someone else's leaked copy of it) - her existing friendship with bob,
+    # already keyed by player_id, is untouched either way.
+    players_repository.regenerate_friend_code("alice")
+
+    assert [f.player_id for f in players_repository.list_friends("bob")] == ["alice"]
+    assert [f.player_id for f in players_repository.list_friends("alice")] == ["bob"]
+
+
+def test_regenerate_friend_code_without_a_prior_code(players_repository):
+    # Never called get_or_create_friend_code first - regenerate should still
+    # just issue a fresh one rather than erroring.
+    code = players_repository.regenerate_friend_code("alice")
+
+    assert len(code) == 6
+    assert players_repository.get_or_create_friend_code("alice") == code
+
+
 def test_add_friend_creates_a_mutual_friendship(players_repository):
     alice_code = players_repository.get_or_create_friend_code("alice")
 
@@ -93,15 +140,15 @@ def test_rename_friend_unknown_friendship_raises(players_repository):
         players_repository.rename_friend("bob", "nobody", "Whoever")
 
 
-def test_remove_friend_is_unilateral(players_repository):
+def test_remove_friend_is_mutual(players_repository):
     alice_code = players_repository.get_or_create_friend_code("alice")
     players_repository.add_friend("bob", alice_code, nickname="Alice")
 
     players_repository.remove_friend("bob", "alice")
 
+    # Bob removed alice - the friendship ends for both sides, not just his.
     assert players_repository.list_friends("bob") == []
-    # alice never removed bob - he's still on her list.
-    assert [f.player_id for f in players_repository.list_friends("alice")] == ["bob"]
+    assert players_repository.list_friends("alice") == []
 
 
 def test_remove_friend_already_gone_is_a_no_op(players_repository):

@@ -16,6 +16,39 @@ def test_get_friend_code_is_stable(players_repository, lambda_context, monkeypat
     assert json.loads(first["body"])["friend_code"] == json.loads(second["body"])["friend_code"]
 
 
+def test_regenerate_friend_code_invalidates_the_old_one(
+    players_repository, lambda_context, monkeypatch
+):
+    monkeypatch.setattr(players_module, "repository", players_repository)
+    old_code = json.loads(
+        app.resolve(make_event("POST", "/players/alice/friend-code"), lambda_context)["body"]
+    )["friend_code"]
+
+    response = app.resolve(
+        make_event("POST", "/players/alice/friend-code/regenerate"), lambda_context
+    )
+
+    assert response["statusCode"] == 200
+    new_code = json.loads(response["body"])["friend_code"]
+    assert new_code != old_code
+
+    old_code_response = app.resolve(
+        make_event(
+            "POST", "/players/bob/friends", body={"friend_code": old_code, "nickname": "Alice"}
+        ),
+        lambda_context,
+    )
+    assert old_code_response["statusCode"] == 404
+
+    new_code_response = app.resolve(
+        make_event(
+            "POST", "/players/bob/friends", body={"friend_code": new_code, "nickname": "Alice"}
+        ),
+        lambda_context,
+    )
+    assert new_code_response["statusCode"] == 201
+
+
 def test_add_friend_creates_mutual_friendship(players_repository, lambda_context, monkeypatch):
     monkeypatch.setattr(players_module, "repository", players_repository)
     code = json.loads(
@@ -131,5 +164,8 @@ def test_remove_friend(players_repository, lambda_context, monkeypatch):
     response = app.resolve(make_event("DELETE", "/players/bob/friends/alice"), lambda_context)
 
     assert response["statusCode"] == 204
-    listed = app.resolve(make_event("GET", "/players/bob/friends"), lambda_context)
-    assert json.loads(listed["body"])["friends"] == []
+    bob_listed = app.resolve(make_event("GET", "/players/bob/friends"), lambda_context)
+    assert json.loads(bob_listed["body"])["friends"] == []
+    # Removal is mutual - alice loses bob too, not just bob losing alice.
+    alice_listed = app.resolve(make_event("GET", "/players/alice/friends"), lambda_context)
+    assert json.loads(alice_listed["body"])["friends"] == []
