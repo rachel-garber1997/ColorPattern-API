@@ -402,16 +402,39 @@ def test_submit_guess_out_of_range_value_raises(repository):
         repository.submit_guess(room.code, CREATOR_ID, [1, 2, 3, 99])
 
 
-def test_coop_requires_full_room(repository):
+def test_coop_requires_started_room(repository):
     room = _create_room(repository, GameMode.COOP)
+    _fill_room(repository, room)
 
     with pytest.raises(RoomNotReadyError):
         repository.submit_guess(room.code, CREATOR_ID, [1, 2, 3, 4])
 
 
+def test_coop_allows_guesses_with_fewer_than_max_players_once_started(
+    repository, dynamodb_resource
+):
+    # The host can start a co-op round with as few as 2 players - the client
+    # doesn't require every one of the 4 seats to be filled - so guessing and
+    # turn rotation must work over however many players actually joined.
+    room = _create_room(repository, GameMode.COOP)
+    _join(repository, room, "player0", "Player 0")
+    repository.start_room(room.code, CREATOR_ID)
+    wrong = _shifted(_room_answer(dynamodb_resource, room.code), 6)
+
+    first = repository.submit_guess(room.code, CREATOR_ID, wrong)
+    assert first.turn == 1
+    state = repository.get_room(room.code)
+    assert state.next_player_id == "player0"
+
+    second = repository.submit_guess(room.code, "player0", wrong)
+    assert second.turn == 2
+    assert repository.get_room(room.code).next_player_id == CREATOR_ID
+
+
 def test_coop_enforces_turn_order(repository):
     room = _create_room(repository, GameMode.COOP)
     _fill_room(repository, room)
+    repository.start_room(room.code, CREATOR_ID)
 
     with pytest.raises(NotYourTurnError):
         repository.submit_guess(room.code, "player0", [1, 2, 3, 4])
@@ -420,6 +443,7 @@ def test_coop_enforces_turn_order(repository):
 def test_coop_turn_rotates_through_players(repository, dynamodb_resource):
     room = _create_room(repository, GameMode.COOP)
     _fill_room(repository, room)
+    repository.start_room(room.code, CREATOR_ID)
     wrong = _shifted(_room_answer(dynamodb_resource, room.code), 6)
 
     first = repository.submit_guess(room.code, CREATOR_ID, wrong)
@@ -433,6 +457,7 @@ def test_coop_turn_rotates_through_players(repository, dynamodb_resource):
 def test_coop_marks_solved_and_blocks_further_guesses(repository, dynamodb_resource):
     room = _create_room(repository, GameMode.COOP)
     _fill_room(repository, room)
+    repository.start_room(room.code, CREATOR_ID)
     answer = _room_answer(dynamodb_resource, room.code)
 
     guess = repository.submit_guess(room.code, CREATOR_ID, answer)
@@ -586,6 +611,7 @@ def test_winning_result_is_marked_solved(repository, dynamodb_resource):
 def test_coop_exhausting_guesses_finishes_the_team_as_a_loss(repository, dynamodb_resource):
     room = _create_room(repository, GameMode.COOP, max_guesses=2)
     _fill_room(repository, room)
+    repository.start_room(room.code, CREATOR_ID)
     wrong = _shifted(_room_answer(dynamodb_resource, room.code), 6)
 
     repository.submit_guess(room.code, CREATOR_ID, wrong)
@@ -806,6 +832,7 @@ def test_list_rooms_for_player_treats_tie_as_a_win_for_both(repository, dynamodb
 def test_list_rooms_for_player_coop_finishes_and_wins_together(repository, dynamodb_resource):
     room = _create_room(repository, GameMode.COOP)
     _fill_room(repository, room)
+    repository.start_room(room.code, CREATOR_ID)
     answer = _room_answer(dynamodb_resource, room.code)
 
     for player_id in [CREATOR_ID, "player0", "player1"]:
@@ -822,6 +849,7 @@ def test_list_rooms_for_player_coop_finishes_and_loses_together(repository, dyna
     # "My Games" must never badge this "You Won" for any of them.
     room = _create_room(repository, GameMode.COOP, max_guesses=2)
     _fill_room(repository, room)
+    repository.start_room(room.code, CREATOR_ID)
     wrong = _shifted(_room_answer(dynamodb_resource, room.code), 6)
 
     repository.submit_guess(room.code, CREATOR_ID, wrong)

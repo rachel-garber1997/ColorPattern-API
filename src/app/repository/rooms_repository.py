@@ -529,7 +529,16 @@ class RoomsRepository:
             solved = bool(finished_item["solved"]) if finished_item is not None else None
             is_complete = finished_item is not None
             next_player_id = None
-            if is_full and not is_complete:
+            # Gated on "has the host started it" - not "is it full at 4" -
+            # since the host can (and is meant to be able to) start a co-op
+            # round with as few as 2 players. Turn order just cycles through
+            # however many actually joined by the time it started, the same
+            # "however many that turned out to be is a complete game"
+            # philosophy competitive already uses. Gating this on is_full
+            # instead used to leave next_player_id permanently null - and
+            # every guess permanently rejected as RoomNotReadyError below -
+            # for any co-op room that started with fewer than 4 players.
+            if started_item is not None and not is_complete:
                 next_turn = max((g.turn for g in guesses), default=0) + 1
                 next_player_id = players[(next_turn - 1) % len(players)].player_id
 
@@ -759,7 +768,11 @@ class RoomsRepository:
         max_guesses = int(metadata["max_guesses"])
         ttl = int(metadata["ttl"])
 
-        if len(players) < MAX_PLAYERS:
+        # A host can start a co-op round with as few as 2 players (the client
+        # doesn't require all 4 seats to be filled), so readiness is "has the
+        # host started it" - not "is it full" - matching get_room's
+        # next_player_id computation below.
+        if self._table.get_item(Key={"PK": pk, "SK": "STARTED"}).get("Item") is None:
             raise RoomNotReadyError(code)
         if self._table.get_item(Key={"PK": pk, "SK": "FINISHED"}).get("Item") is not None:
             raise GameAlreadyCompleteError(f"Room '{code}' has already finished")

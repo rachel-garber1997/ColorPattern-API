@@ -268,9 +268,10 @@ mode:
 - **Co-op** locks the room the moment it starts - `join_room` rejects any *new* player with `409`,
   even if seats remain open. Its turn order is a shared sequence over the current member list, so
   a player joining mid-game would shift whose turn every existing guess "belongs to"; blocking
-  joins at start avoids that entirely. `is_full` and `started` are still independent otherwise - a
-  host can start a room that never filled up, and co-op separately requires the room to be full
-  (`RoomNotReadyError`) before anyone can guess.
+  joins at start avoids that entirely. `is_full` and `started` are independent - a host can start a
+  room with as few as 2 of its 4 seats filled, and turn order/guessing are gated on `started`, not
+  `is_full`, so a non-full co-op room plays normally over however many players actually joined
+  (`RoomNotReadyError` from `/guesses` means "not started yet", not "not full").
 - **Competitive** stays joinable after starting, for as long as the game isn't complete (see
   below) - each player guesses independently, so a late joiner just starts their own turn 1
   whenever they show up. This is what makes "host starts, texts the code, friends trickle in over
@@ -471,7 +472,7 @@ anywhere." `colors_correct` always includes the `correct_spot` matches (it's not
 spot" count).
 
 **Errors** map to: `404` room not found, `403` you haven't joined this room (or you're not its
-creator, for `/start`), `409` room full / already started / not your turn / room not full yet
+creator, for `/start`), `409` room full / already started / not your turn / room not started yet
 (coop) / you, the player, or the room already finished or hit `max_guesses`, `400` bad request body
 or a guess that doesn't match the room's `sequence_length`/`color_pool_size`/`allow_repeats`.
 
