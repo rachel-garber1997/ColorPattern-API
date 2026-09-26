@@ -153,7 +153,7 @@ for the full rationale; in short:
 | Guess (coop) | `GUESS#<turn>` | one shared sequence; a conditional put on the turn number serializes concurrent submissions |
 | Guess (competitive) | `GUESS#<playerId>#<turn>` | independent per player, no contention |
 | Result (competitive) | `RESULT#<playerId>` | guess_count, solved_at, solved - one per player who *finishes*, whether they solved it or ran out of guesses |
-| Solved (coop) | `SOLVED` | written once, the moment the shared guess matches |
+| Finished (coop) | `FINISHED` | written once, the moment the team either solves it or uses its last guess without solving - `solved` (bool) distinguishes the two, same as competitive's `RESULT#` |
 
 Almost no `UpdateItem` calls - turn order and completion are derived by querying what rows exist,
 and every write is either a plain insert or a conditional `Put` (the conditional-put on the next
@@ -310,11 +310,14 @@ is a complete game, not a stuck one waiting for two more seats that were never g
 solving it - either way, `submit_guess` writes their `RESULT#` (with `solved: true` or `false`
 respectively) the moment they're done, since a room with a player who can never solve it would
 otherwise never complete. Once complete, `join_room` rejects any further joins with `409`
-(`RoomAlreadyCompleteError`) - the game is over, so there's nothing left to join. Co-op's
-completion is unchanged: `is_complete` tracks `solved`, true only once the shared sequence is
-actually guessed correctly (running out of `max_guesses` unsolved currently leaves it incomplete
-forever, a known gap - co-op's single shared sequence doesn't split into a per-player "did *they*
-finish" the way competitive's does, so the same fix doesn't directly carry over).
+(`RoomAlreadyCompleteError`) - the game is over, so there's nothing left to join. Co-op's completion
+is the same idea, just team-wide instead of per-player, since there's only one shared sequence to
+split into a per-player "did *they* finish" in the first place: `is_complete` is `true` once the
+team either solves it or uses its last guess without solving, and `solved` (`true`/`false`)
+distinguishes which. Both write the same `FINISHED` marker the instant the deciding guess lands -
+previously only a win ever completed a co-op room at all, leaving a team that ran out of guesses
+stuck forever with no way to finish; now finishing (win or loss) always happens together, exactly
+once, for the whole team.
 
 **Room history:** `GET /players/{playerId}/rooms` lists every room a given `player_id` has ever
 joined (via a sparse GSI on the player-membership rows), most recently joined first, each with

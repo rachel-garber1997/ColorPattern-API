@@ -508,7 +508,7 @@ class RoomsRepository:
             for i in items
             if i["SK"].startswith("INVITE#")
         ]
-        is_solved = any(i["SK"] == "SOLVED" for i in items)
+        finished_item = next((i for i in items if i["SK"] == "FINISHED"), None)
         is_full = len(players) >= MAX_PLAYERS
         started_item = next((i for i in items if i["SK"] == "STARTED"), None)
 
@@ -521,8 +521,13 @@ class RoomsRepository:
             is_complete = bool(players) and len(results) == len(players)
             next_player_id = None
         else:
-            solved = is_solved
-            is_complete = is_solved
+            # Co-op finishes as a team, all at once - solving it and using
+            # every guess without solving both end the round the same way,
+            # `solved` just distinguishes which. Never left permanently
+            # stuck: previously only a win completed the room at all, so a
+            # team that ran out of guesses had no way to ever finish.
+            solved = bool(finished_item["solved"]) if finished_item is not None else None
+            is_complete = finished_item is not None
             next_player_id = None
             if is_full and not is_complete:
                 next_turn = max((g.turn for g in guesses), default=0) + 1
@@ -756,8 +761,8 @@ class RoomsRepository:
 
         if len(players) < MAX_PLAYERS:
             raise RoomNotReadyError(code)
-        if self._table.get_item(Key={"PK": pk, "SK": "SOLVED"}).get("Item") is not None:
-            raise GameAlreadyCompleteError(f"Room '{code}' has already been solved")
+        if self._table.get_item(Key={"PK": pk, "SK": "FINISHED"}).get("Item") is not None:
+            raise GameAlreadyCompleteError(f"Room '{code}' has already finished")
 
         existing_guesses = self._table.query(
             KeyConditionExpression=Key("PK").eq(pk) & Key("SK").begins_with("GUESS#"),
@@ -792,16 +797,23 @@ class RoomsRepository:
                 raise NotYourTurnError(code, player_id) from exc
             raise
 
-        if correct_spot == sequence_length:
-            solved_item = {
+        solved = correct_spot == sequence_length
+        # A team that uses every allowed guess without solving it still
+        # finishes the round - there's no next turn for anyone to take once
+        # guesses run out, and the whole point of co-op is winning or losing
+        # together, not getting stuck in limbo forever. `solved` is what
+        # distinguishes the two outcomes for RoomState.solved.
+        if solved or next_turn >= max_guesses:
+            finished_item = {
                 "PK": pk,
-                "SK": "SOLVED",
+                "SK": "FINISHED",
                 "solved_at": now,
-                "solved_by": player_id,
+                "solved_by": player_id if solved else None,
                 "final_turn": next_turn,
+                "solved": solved,
                 "ttl": ttl,
             }
-            self._table.put_item(Item=solved_item, ConditionExpression="attribute_not_exists(PK)")
+            self._table.put_item(Item=finished_item, ConditionExpression="attribute_not_exists(PK)")
 
         return Guess(
             turn=next_turn,

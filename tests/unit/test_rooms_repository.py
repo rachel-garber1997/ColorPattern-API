@@ -7,7 +7,6 @@ from app.exceptions import (
     AlreadyInRoomError,
     CannotLeaveStartedRoomError,
     GameAlreadyCompleteError,
-    GuessLimitReachedError,
     HostCannotLeaveRoomError,
     InviteNotFoundError,
     NotFriendsError,
@@ -584,15 +583,24 @@ def test_winning_result_is_marked_solved(repository, dynamodb_resource):
     assert state.results[0].solved is True
 
 
-def test_coop_guess_limit_is_enforced(repository, dynamodb_resource):
+def test_coop_exhausting_guesses_finishes_the_team_as_a_loss(repository, dynamodb_resource):
     room = _create_room(repository, GameMode.COOP, max_guesses=2)
     _fill_room(repository, room)
     wrong = _shifted(_room_answer(dynamodb_resource, room.code), 6)
 
     repository.submit_guess(room.code, CREATOR_ID, wrong)
+    # The 2nd (limit-reaching) guess itself finishes the room - the team
+    # never gets stuck forever just because nobody solved it in time.
     repository.submit_guess(room.code, "player0", wrong)
 
-    with pytest.raises(GuessLimitReachedError):
+    state = repository.get_room(room.code)
+    assert state.is_complete is True
+    assert state.solved is False
+
+    # Since the room is already finished, a 3rd attempt is rejected as
+    # "already complete", not "out of guesses" - there's no guess left to
+    # reject on its own terms, the round is simply over.
+    with pytest.raises(GameAlreadyCompleteError):
         repository.submit_guess(room.code, "player1", wrong)
 
 
