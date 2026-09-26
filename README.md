@@ -262,6 +262,15 @@ works at any point (before or after the room starts or completes) and doesn't re
 still be joinable - there's nothing destructive about it to gate. Pass `{"hidden": false}` to
 un-hide it.
 
+**Garbage collection:** hiding also doubles as the room's early-deletion trigger. Every time a
+player hides a room, the repository checks whether every player who ever joined it now has
+`hidden_from_list=true`; if so, the room is deleted immediately - metadata, players, guesses,
+results, everything - the same full-partition teardown `close_room` does. A solo room (just its
+creator, no one else ever joined) is deleted the moment its creator hides it; a multi-player room
+waits until the last remaining player hides their own reference to it. This means a room only
+sticks around waiting on its 5-day TTL when at least one player still has a live (non-hidden)
+reference to it - once nothing can reach it any more, there's no reason to wait.
+
 ## API
 
 | Method | Path                  | Auth | Description                                                         |

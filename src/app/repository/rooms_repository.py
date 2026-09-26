@@ -338,12 +338,32 @@ class RoomsRepository:
             raise
 
         item = response["Attributes"]
-        return Player(
+        result = Player(
             player_id=item["player_id"],
             display_name=item["display_name"],
             joined_at=item["joined_at"],
             is_ready=bool(item.get("is_ready", False)),
         )
+
+        if hidden:
+            self._delete_room_if_every_player_has_hidden_it(pk)
+
+        return result
+
+    def _delete_room_if_every_player_has_hidden_it(self, pk: str) -> None:
+        """Garbage-collects a room the moment it's no longer reachable by
+        anyone: like a mark-and-sweep collector, once every player who ever
+        joined has hidden their own reference to it, nothing can ever look at
+        it again, so there's no reason to wait out its TTL. A room with no
+        players left at all (shouldn't normally happen - the creator can't
+        leave, only hide) is left for TTL rather than treated as "everyone
+        hid it".
+        """
+        players = self._table.query(
+            KeyConditionExpression=Key("PK").eq(pk) & Key("SK").begins_with("PLAYER#"),
+        ).get("Items", [])
+        if players and all(bool(p.get("hidden_from_list", False)) for p in players):
+            self._delete_partition(pk)
 
     # --- leaving --------------------------------------------------------
 
@@ -411,6 +431,9 @@ class RoomsRepository:
         # partition - metadata, every player, every guess/result/started/
         # solved marker - since closing ends the room for everyone in it,
         # not just one player's membership.
+        self._delete_partition(pk)
+
+    def _delete_partition(self, pk: str) -> None:
         items = self._query_partition(pk)
         with self._table.batch_writer() as batch:
             for item in items:

@@ -772,7 +772,12 @@ def test_set_hidden_only_affects_that_players_own_list(repository):
 
 
 def test_set_hidden_can_be_reversed(repository):
+    # A second player has to still be present and not have hidden it too -
+    # otherwise hiding the only remaining reference garbage-collects the
+    # room out from under this test (see
+    # test_set_hidden_deletes_room_once_every_player_has_hidden_it below).
     room = _create_room(repository, GameMode.COOP)
+    _join(repository, room, "alice", "Alice")
     repository.set_hidden(room.code, CREATOR_ID, True)
 
     repository.set_hidden(room.code, CREATOR_ID, False)
@@ -790,3 +795,31 @@ def test_set_hidden_non_member_raises(repository):
 
     with pytest.raises(PlayerNotInRoomError):
         repository.set_hidden(room.code, "stranger", True)
+
+
+def test_set_hidden_deletes_room_once_every_player_has_hidden_it(repository):
+    room = _create_room(repository, GameMode.COOP)
+    _join(repository, room, "alice", "Alice")
+
+    repository.set_hidden(room.code, CREATOR_ID, True)
+    # Alice hasn't hidden it yet - one live reference remains, so the room
+    # must still be fully intact for her.
+    assert repository.get_room(room.code) is not None
+
+    repository.set_hidden(room.code, "alice", True)
+
+    # The last reference was just hidden - garbage-collected the same way
+    # close_room tears down the whole partition, not merely flagged.
+    with pytest.raises(RoomNotFoundError):
+        repository.get_room(room.code)
+
+
+def test_set_hidden_solo_room_deletes_immediately(repository):
+    # The creator is the room's only player (no one else ever joined), so
+    # hiding it satisfies "every player has hidden it" on the very first call.
+    room = _create_room(repository, GameMode.COOP)
+
+    repository.set_hidden(room.code, CREATOR_ID, True)
+
+    with pytest.raises(RoomNotFoundError):
+        repository.get_room(room.code)
