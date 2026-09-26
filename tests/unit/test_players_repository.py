@@ -41,6 +41,20 @@ def test_register_device_token_is_idempotent_for_the_same_token(players_reposito
     )  # should not raise
 
 
+def test_list_device_endpoints_returns_every_registered_device(players_repository):
+    players_repository.register_device_token("alice", "sandbox-token", "sandbox")
+    players_repository.register_device_token("alice", "production-token", "production")
+
+    devices = players_repository.list_device_endpoints("alice")
+
+    assert {d["environment"] for d in devices} == {"sandbox", "production"}
+    assert all(d["endpoint_arn"].startswith("arn:aws:sns:") for d in devices)
+
+
+def test_list_device_endpoints_empty_for_a_player_with_none_registered(players_repository):
+    assert players_repository.list_device_endpoints("nobody") == []
+
+
 def test_register_device_token_unknown_environment_raises(players_repository):
     with pytest.raises(ValueError):
         players_repository.register_device_token("alice", "device-token-1", "carrier-pigeon")

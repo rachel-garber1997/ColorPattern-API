@@ -154,6 +154,20 @@ class PlayersRepository:
             }
         )
 
+    def list_device_endpoints(self, player_id: str) -> list[dict]:
+        """Every device this player has registered for push (see
+        register_device_token above) - each with its own endpoint_arn and
+        environment, since a player may have more than one (a reinstall, a
+        second phone, etc). This is what the "it's your turn" DynamoDB
+        Streams trigger (app.notifications) looks up to know where to
+        actually send.
+        """
+        items = self._table.query(
+            KeyConditionExpression=Key("PK").eq(f"PROFILE#{player_id}")
+            & Key("SK").begins_with("DEVICE#"),
+        ).get("Items", [])
+        return [{"endpoint_arn": i["endpoint_arn"], "environment": i["environment"]} for i in items]
+
     def _platform_application_arn(self, environment: str) -> str:
         if environment == "sandbox":
             return self._apns_sandbox_arn

@@ -103,6 +103,11 @@ Resources:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
         SSEEnabled: true
+      # Feeds NotificationsFunction below - just the new item on every write
+      # is enough for it to react to a fresh GUESS# insert; it re-reads the
+      # room's current state itself rather than diffing against an old image.
+      StreamSpecification:
+        StreamViewType: NEW_IMAGE
 
   # --- Auth (Lambda authorizer checking a shared-secret header) -----------
   #
@@ -211,6 +216,62 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/${ApiFunction}"
       RetentionInDays: 14
 
+  # --- Push notifications (DynamoDB Streams trigger) -----------------------
+  #
+  # Reacts to every GUESS# item written to RoomsTable (see
+  # app.notifications.handler) and fires "it's your turn" for co-op rooms.
+  # Kept as its own function, with its own read-only DynamoDB access and its
+  # own narrowly-scoped sns:Publish permission, deliberately separate from
+  # ApiFunction: a bug in normal request handling can never itself trigger a
+  # push this way, and a bug here can never affect a normal API request.
+  NotificationsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "color-pattern-notifications-${Stage}"
+      CodeUri: src/
+      Handler: app.notifications.handler
+      Description: >-
+        DynamoDB Streams trigger - sends "it's your turn" push notifications
+        for co-op rooms
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref RoomsTable
+        - DynamoDBStreamReadPolicy:
+            TableName: !Ref RoomsTable
+            StreamName: !Select [3, !Split ["/", !GetAtt RoomsTable.StreamArn]]
+        - Statement:
+            - Effect: Allow
+              Action:
+                - sns:Publish
+              # IAM authorizes sns:Publish to a mobile endpoint (TargetArn)
+              # against the endpoint's PARENT PLATFORM APPLICATION ARN, not
+              # the endpoint's own "endpoint/.../<uuid>" ARN - an easy thing
+              # to get backwards, and exactly what silently 403'd every
+              # publish attempt (AuthorizationErrorException, caught by
+              # _notify_turn's own try/except so it never surfaced as a
+              # visible failure - just no push ever arriving) until this was
+              # corrected. Scoped to the two platform applications' own
+              # ARNs, already known exactly - no wildcard needed.
+              Resource:
+                - !Ref ApnsSandboxPlatformApplicationArn
+                - !Ref ApnsProductionPlatformApplicationArn
+      Events:
+        RoomsTableStream:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt RoomsTable.StreamArn
+            StartingPosition: LATEST
+            BatchSize: 10
+            MaximumRetryAttempts: 3
+    Metadata:
+      BuildMethod: python3.13
+
+  NotificationsFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${NotificationsFunction}"
+      RetentionInDays: 14
+
 Outputs:
   ApiUrl:
     Description: Base URL for the HTTP API
@@ -222,3 +283,5 @@ Outputs:
     Value: !Ref ApiFunction
   AuthorizerFunctionName:
     Value: !Ref AuthorizerFunction
+  NotificationsFunctionName:
+    Value: !Ref NotificationsFunction
