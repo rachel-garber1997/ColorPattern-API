@@ -43,6 +43,21 @@ Parameters:
     Type: String
     NoEcho: true
 
+  # ARNs of the two SNS platform applications backing APNs push
+  # notifications - one per Apple environment, since sandbox and production
+  # are entirely separate APNs services regardless of key setup. Created
+  # once, out of band, via `aws sns create-platform-application` (not a
+  # CloudFormation-managed resource: doing so would mean handing the .p8
+  # private key contents to CloudFormation, which has no secure way to
+  # receive them). Both stages share the same two platform applications -
+  # this is about which Apple environment a device's build was signed for,
+  # not which color-pattern Stage is deployed.
+  ApnsSandboxPlatformApplicationArn:
+    Type: String
+
+  ApnsProductionPlatformApplicationArn:
+    Type: String
+
 Resources:
   # Single-table design: one partition per room (PK = ROOM#<code>), holding
   # metadata/players/guesses/results as distinct SK-prefixed item types.
@@ -149,9 +164,25 @@ Resources:
       CodeUri: src/
       Handler: app.main.handler
       Description: Handles all routes for the color-pattern API
+      Environment:
+        Variables:
+          APNS_SANDBOX_PLATFORM_APPLICATION_ARN: !Ref ApnsSandboxPlatformApplicationArn
+          APNS_PRODUCTION_PLATFORM_APPLICATION_ARN: !Ref ApnsProductionPlatformApplicationArn
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref RoomsTable
+        # CreatePlatformEndpoint (device-token registration) only for now -
+        # Publish (actually sending a push) is scoped to the future
+        # DynamoDB Streams trigger Lambda instead, not this one, so a bug in
+        # the regular request-handling path can never itself send push
+        # notifications.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - sns:CreatePlatformEndpoint
+              Resource:
+                - !Ref ApnsSandboxPlatformApplicationArn
+                - !Ref ApnsProductionPlatformApplicationArn
       Events:
         ProxyApi:
           Type: HttpApi

@@ -233,6 +233,29 @@ An existing friendship pointing at that old id is never cleaned up automatically
 unreachable. Re-friending someone in that situation means exchanging a fresh code, the same as
 meeting for the first time - this is an accepted trade-off of having no accounts, not a bug.
 
+### Push notifications
+
+A device registers itself with `POST /players/{playerId}/device-token` (`device_token`,
+`environment`: `sandbox` or `production`), which creates an SNS platform endpoint for it and stores
+the resulting `EndpointArn` - the two platform applications themselves (one per Apple environment)
+aren't CloudFormation-managed (see `ApnsSandboxPlatformApplicationArn`/`ApnsProductionPlatformApplicationArn`
+in `template.yaml`), since creating one means handing AWS the APNs `.p8` private key contents, which
+has no secure representation in a template. `environment` matters because Apple's sandbox and
+production APNs are entirely separate services - a token from a TestFlight/debug build only resolves
+against the sandbox platform application, never the production one.
+
+| Item | PK | SK | Notes |
+|---|---|---|---|
+| Device | `PROFILE#<playerId>` | `DEVICE#<deviceToken>` | `environment`, `endpoint_arn`, `registered_at` - no `ttl`, same as a friendship |
+
+Registering is idempotent for an unchanged token: SNS's `CreatePlatformEndpoint` itself always
+resolves the same token back to the same `EndpointArn`, so re-registering (which the OS does on
+every launch, usually with an identical token) just refreshes this player's stored copy rather than
+creating a duplicate. This endpoint only stores *where* to reach a player - nothing yet actually
+sends a push; that's a separate, not-yet-built DynamoDB Streams trigger reacting to game events (e.g.
+co-op's `next_player_id` changing), kept deliberately apart from this request-handling path so that a
+bug here can register a bad token but can never itself fire off a notification.
+
 ### Invites
 
 Invites are addressed only to friends - there's no other way to reach someone with one - and, unlike
@@ -381,6 +404,7 @@ reference to it - once nothing can reach it any more, there's no reason to wait.
 | GET    | `/players/{playerId}/invites` | Yes | Every pending invite addressed to this player, most recent first |
 | POST   | `/rooms/{code}/invites/{inviteePlayerId}/accept` | Yes | Accept an invite (`display_name`) - joins the room via the same rules `POST /rooms/{code}/players` uses, then clears the invite; `404` if no such invite |
 | POST   | `/rooms/{code}/invites/{inviteePlayerId}/decline` | Yes | Decline an invite (no body) - `204`, clears it without joining; `404` if no such invite |
+| POST   | `/players/{playerId}/device-token` | Yes | Register (or refresh) this device's push token (`device_token`, `environment`: `sandbox` or `production`) - `201`, idempotent for an unchanged token |
 
 ```bash
 curl "$API_URL/health"

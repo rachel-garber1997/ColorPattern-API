@@ -17,5 +17,8 @@ samconfig.toml.bak
 .env
 .env.*
 
+# APNs private keys - never commit these
+Certs/
+
 # OS
 .DS_Store

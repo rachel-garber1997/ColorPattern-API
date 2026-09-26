@@ -13,6 +13,14 @@ GIT_VERSION := $(GIT_SHA)$(GIT_DIRTY)
 API_KEY_FILE_DEV := .api-key.dev
 API_KEY_FILE_PROD := .api-key.prod
 
+# The two SNS platform application ARNs backing APNs push (sandbox and
+# production - see template.yaml's ApnsSandboxPlatformApplicationArn/
+# ApnsProductionPlatformApplicationArn). Unlike the API key, these can't be
+# generated on demand - they come from `aws sns create-platform-application`
+# using the Apple-issued .p8 keys in Certs/, a one-time manual step.
+APNS_SANDBOX_ARN_FILE := Certs/sandbox-platform-application-arn.txt
+APNS_PRODUCTION_ARN_FILE := Certs/production-platform-application-arn.txt
+
 install:
 	python3 -m venv .venv
 	.venv/bin/pip install --upgrade pip
@@ -53,14 +61,18 @@ deploy-guided: build
 # terminal so you actually see and approve it.
 deploy: build
 	@test -f $(API_KEY_FILE_DEV) || openssl rand -hex 32 > $(API_KEY_FILE_DEV)
-	sam deploy --parameter-overrides "Stage=dev Version=$(GIT_VERSION) ApiKeyValue=$$(cat $(API_KEY_FILE_DEV))"
+	@test -f $(APNS_SANDBOX_ARN_FILE) && test -f $(APNS_PRODUCTION_ARN_FILE) || \
+		(echo "Missing $(APNS_SANDBOX_ARN_FILE) / $(APNS_PRODUCTION_ARN_FILE) - run 'aws sns create-platform-application' for both APNs environments first (see README's Push notifications section)." && exit 1)
+	sam deploy --parameter-overrides "Stage=dev Version=$(GIT_VERSION) ApiKeyValue=$$(cat $(API_KEY_FILE_DEV)) ApnsSandboxPlatformApplicationArn=$$(cat $(APNS_SANDBOX_ARN_FILE)) ApnsProductionPlatformApplicationArn=$$(cat $(APNS_PRODUCTION_ARN_FILE))"
 	@echo "Dev API key (send as the x-api-key header): $$(cat $(API_KEY_FILE_DEV))"
 
 # Separate stack (color-pattern-api-prod, see samconfig.toml) - its own
 # DynamoDB table and API key, not shared with dev.
 deploy-prod: build
 	@test -f $(API_KEY_FILE_PROD) || openssl rand -hex 32 > $(API_KEY_FILE_PROD)
-	sam deploy --config-env prod --parameter-overrides "Stage=prod Version=$(GIT_VERSION) ApiKeyValue=$$(cat $(API_KEY_FILE_PROD))"
+	@test -f $(APNS_SANDBOX_ARN_FILE) && test -f $(APNS_PRODUCTION_ARN_FILE) || \
+		(echo "Missing $(APNS_SANDBOX_ARN_FILE) / $(APNS_PRODUCTION_ARN_FILE) - run 'aws sns create-platform-application' for both APNs environments first (see README's Push notifications section)." && exit 1)
+	sam deploy --config-env prod --parameter-overrides "Stage=prod Version=$(GIT_VERSION) ApiKeyValue=$$(cat $(API_KEY_FILE_PROD)) ApnsSandboxPlatformApplicationArn=$$(cat $(APNS_SANDBOX_ARN_FILE)) ApnsProductionPlatformApplicationArn=$$(cat $(APNS_PRODUCTION_ARN_FILE))"
 	@echo "Prod API key (send as the x-api-key header): $$(cat $(API_KEY_FILE_PROD))"
 
 clean:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -25,6 +27,20 @@ class RenameFriend(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     nickname: str = Field(..., min_length=1, max_length=40)
+
+
+class RegisterDeviceToken(BaseModel):
+    """A device registering (or re-registering) itself to receive push
+    notifications. `environment` tells the server which of the two APNs
+    platform applications (sandbox vs production) this token belongs to -
+    APNs treats them as entirely separate services, so a token issued to a
+    TestFlight/debug build is meaningless against the production one and
+    vice versa."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    device_token: str = Field(..., min_length=1, max_length=200)
+    environment: Literal["sandbox", "production"]
 
 
 class Friend(BaseModel):

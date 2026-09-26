@@ -67,7 +67,43 @@ def repository(dynamodb_resource) -> RoomsRepository:
 
 
 @pytest.fixture
-def players_repository(dynamodb_resource) -> PlayersRepository:
+def sns_client(dynamodb_resource):
+    # dynamodb_resource's own `with mock_aws():` is still active for the
+    # duration of this fixture (it's a context manager fixture, not a plain
+    # value), which is what makes this client mocked too - depending on it
+    # here (rather than opening a second, separate mock_aws() block) keeps
+    # every AWS resource a test touches under the same mock session.
+    return boto3.client("sns", region_name=os.environ["AWS_DEFAULT_REGION"])
+
+
+@pytest.fixture
+def apns_sandbox_arn(sns_client) -> str:
+    app = sns_client.create_platform_application(
+        Name="ColorPattern-APNS-Sandbox-Test",
+        Platform="APNS_SANDBOX",
+        Attributes={"PlatformCredential": "fake-key", "PlatformPrincipal": "fake-key-id"},
+    )
+    return app["PlatformApplicationArn"]
+
+
+@pytest.fixture
+def apns_production_arn(sns_client) -> str:
+    app = sns_client.create_platform_application(
+        Name="ColorPattern-APNS-Production-Test",
+        Platform="APNS",
+        Attributes={"PlatformCredential": "fake-key", "PlatformPrincipal": "fake-key-id"},
+    )
+    return app["PlatformApplicationArn"]
+
+
+@pytest.fixture
+def players_repository(
+    dynamodb_resource, sns_client, apns_sandbox_arn, apns_production_arn
+) -> PlayersRepository:
     return PlayersRepository(
-        table_name=os.environ["TABLE_NAME"], dynamodb_resource=dynamodb_resource
+        table_name=os.environ["TABLE_NAME"],
+        dynamodb_resource=dynamodb_resource,
+        sns_client=sns_client,
+        apns_sandbox_platform_application_arn=apns_sandbox_arn,
+        apns_production_platform_application_arn=apns_production_arn,
     )

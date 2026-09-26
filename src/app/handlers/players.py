@@ -9,7 +9,7 @@ from aws_lambda_powertools.event_handler.api_gateway import Router
 from aws_lambda_powertools.event_handler.exceptions import BadRequestError
 from pydantic import ValidationError
 
-from app.models.player import AddFriend, RenameFriend
+from app.models.player import AddFriend, RegisterDeviceToken, RenameFriend
 from app.repository.players_repository import PlayersRepository
 
 logger = Logger()
@@ -28,7 +28,22 @@ def _dynamodb_resource():
 repository = PlayersRepository(
     table_name=os.environ["TABLE_NAME"],
     dynamodb_resource=_dynamodb_resource(),
+    apns_sandbox_platform_application_arn=os.environ.get("APNS_SANDBOX_PLATFORM_APPLICATION_ARN"),
+    apns_production_platform_application_arn=os.environ.get(
+        "APNS_PRODUCTION_PLATFORM_APPLICATION_ARN"
+    ),
 )
+
+
+@router.post("/players/<player_id>/device-token")
+def register_device_token(player_id: str):
+    try:
+        payload = RegisterDeviceToken.model_validate(router.current_event.json_body)
+    except ValidationError as exc:
+        raise BadRequestError(str(exc)) from exc
+
+    repository.register_device_token(player_id, payload.device_token, payload.environment)
+    return Response(status_code=201)
 
 
 @router.post("/players/<player_id>/friend-code")

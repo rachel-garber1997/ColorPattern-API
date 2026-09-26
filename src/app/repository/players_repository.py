@@ -26,9 +26,19 @@ class PlayersRepository:
     table.
     """
 
-    def __init__(self, table_name: str, dynamodb_resource=None):
+    def __init__(
+        self,
+        table_name: str,
+        dynamodb_resource=None,
+        sns_client=None,
+        apns_sandbox_platform_application_arn: str | None = None,
+        apns_production_platform_application_arn: str | None = None,
+    ):
         resource = dynamodb_resource or boto3.resource("dynamodb")
         self._table = resource.Table(table_name)
+        self._sns = sns_client or boto3.client("sns")
+        self._apns_sandbox_arn = apns_sandbox_platform_application_arn
+        self._apns_production_arn = apns_production_platform_application_arn
 
     # --- friend code ------------------------------------------------------
 
@@ -112,6 +122,44 @@ class PlayersRepository:
                 return code
 
         raise RuntimeError("Could not generate a unique friend code after several attempts")
+
+    # --- push notifications -------------------------------------------
+
+    def register_device_token(self, player_id: str, device_token: str, environment: str) -> None:
+        """Registers this player's device with APNs (via the SNS platform
+        application matching their build's environment) and remembers the
+        resulting endpoint - this is what a future "it's your turn" push
+        looks up to know where to actually send. Calling this again with the
+        same token is effectively a no-op against SNS itself:
+        CreatePlatformEndpoint is idempotent for an unchanged token (the same
+        token always resolves back to the same EndpointArn), so re-
+        registering just refreshes this player's stored copy of it - useful
+        for the common case of the OS handing the app a fresh token on
+        launch even though it's usually identical to the last one.
+        """
+        platform_application_arn = self._platform_application_arn(environment)
+        response = self._sns.create_platform_endpoint(
+            PlatformApplicationArn=platform_application_arn,
+            Token=device_token,
+        )
+
+        self._table.put_item(
+            Item={
+                "PK": f"PROFILE#{player_id}",
+                "SK": f"DEVICE#{device_token}",
+                "device_token": device_token,
+                "environment": environment,
+                "endpoint_arn": response["EndpointArn"],
+                "registered_at": _now_iso(),
+            }
+        )
+
+    def _platform_application_arn(self, environment: str) -> str:
+        if environment == "sandbox":
+            return self._apns_sandbox_arn
+        if environment == "production":
+            return self._apns_production_arn
+        raise ValueError(f"Unknown push environment '{environment}'")
 
     # --- friends ------------------------------------------------------
 

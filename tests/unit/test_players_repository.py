@@ -1,6 +1,49 @@
+import os
+
 import pytest
 
 from app.exceptions import CannotFriendSelfError, FriendCodeNotFoundError, FriendNotFoundError
+
+
+def test_register_device_token_stores_the_endpoint_arn(players_repository, dynamodb_resource):
+    players_repository.register_device_token("alice", "device-token-1", "sandbox")
+
+    table = dynamodb_resource.Table(os.environ["TABLE_NAME"])
+    item = table.get_item(Key={"PK": "PROFILE#alice", "SK": "DEVICE#device-token-1"})["Item"]
+    assert item["environment"] == "sandbox"
+    assert item["endpoint_arn"].startswith("arn:aws:sns:")
+
+
+def test_register_device_token_sandbox_and_production_use_different_platform_applications(
+    players_repository, dynamodb_resource
+):
+    players_repository.register_device_token("alice", "sandbox-token", "sandbox")
+    players_repository.register_device_token("alice", "production-token", "production")
+
+    table = dynamodb_resource.Table(os.environ["TABLE_NAME"])
+    sandbox_item = table.get_item(Key={"PK": "PROFILE#alice", "SK": "DEVICE#sandbox-token"})["Item"]
+    production_item = table.get_item(Key={"PK": "PROFILE#alice", "SK": "DEVICE#production-token"})[
+        "Item"
+    ]
+
+    # Each environment must actually be routed to its own platform
+    # application, not both silently landing on the same one.
+    assert "APNS_SANDBOX" in sandbox_item["endpoint_arn"]
+    assert "APNS_SANDBOX" not in production_item["endpoint_arn"]
+
+
+def test_register_device_token_is_idempotent_for_the_same_token(players_repository):
+    # The OS commonly hands the app "a fresh token" on every launch that's
+    # actually identical to the last one - this must not error or drift.
+    players_repository.register_device_token("alice", "device-token-1", "sandbox")
+    players_repository.register_device_token(
+        "alice", "device-token-1", "sandbox"
+    )  # should not raise
+
+
+def test_register_device_token_unknown_environment_raises(players_repository):
+    with pytest.raises(ValueError):
+        players_repository.register_device_token("alice", "device-token-1", "carrier-pigeon")
 
 
 def test_get_or_create_friend_code_is_stable(players_repository):

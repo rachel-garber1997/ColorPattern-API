@@ -5,6 +5,38 @@ from app.main import app
 from tests.unit.test_rooms_handler import make_event
 
 
+def test_register_device_token(players_repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(players_module, "repository", players_repository)
+
+    response = app.resolve(
+        make_event(
+            "POST",
+            "/players/alice/device-token",
+            body={"device_token": "device-token-1", "environment": "sandbox"},
+        ),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 201
+
+
+def test_register_device_token_rejects_unknown_environment(
+    players_repository, lambda_context, monkeypatch
+):
+    monkeypatch.setattr(players_module, "repository", players_repository)
+
+    response = app.resolve(
+        make_event(
+            "POST",
+            "/players/alice/device-token",
+            body={"device_token": "device-token-1", "environment": "carrier-pigeon"},
+        ),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 400
+
+
 def test_get_friend_code_is_stable(players_repository, lambda_context, monkeypatch):
     monkeypatch.setattr(players_module, "repository", players_repository)
 
