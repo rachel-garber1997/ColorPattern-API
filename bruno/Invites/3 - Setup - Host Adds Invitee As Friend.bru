@@ -1,0 +1,33 @@
+meta {
+  name: 3 - Setup - Host Adds Invitee As Friend
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/players/{{inviteHostPlayerId}}/friends
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "friend_code": "{{inviteeFriendCode}}",
+    "nickname": "Invitee"
+  }
+}
+
+script:pre-request {
+  // Redeeming makes it mutual immediately - the invitee becomes friends
+  // with the host too, which is what "Create Invite" checks for.
+  if (!bru.getVar("inviteeFriendCode")) {
+    throw new Error('inviteeFriendCode is not set - run "Setup - Get Invitee Friend Code" first.');
+  }
+  if (!bru.getVar("inviteHostPlayerId")) {
+    throw new Error('inviteHostPlayerId is not set - run "Setup - Create Room" first.');
+  }
+}

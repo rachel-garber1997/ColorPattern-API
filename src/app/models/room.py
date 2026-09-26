@@ -165,6 +165,42 @@ class RoomSummary(BaseModel):
     did_current_player_win: bool | None = None
 
 
+class InviteCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # The inviter - must already be a member of the room being invited to.
+    player_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    # Who's being invited - must be one of the inviter's own friends (see
+    # PlayersRepository); there's no other way to reach someone with an
+    # invite, by design.
+    friend_player_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class InviteAccept(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Still required even though the invite already names the room and the
+    # invitee - display_name is per-room, not something a friendship or
+    # invite carries over from anywhere else.
+    display_name: str = Field(..., min_length=1, max_length=40)
+
+
+class Invite(BaseModel):
+    """An invitation to a specific room, addressed to a specific friend.
+    Mirrored under both the room's own partition (so the room can show who's
+    been invited) and the invitee's own PROFILE# partition (so they can see
+    every invite waiting for them without knowing the room code) - see
+    RoomsRepository.create_invite. Resolving it (accept or decline) deletes
+    both copies; there's no "declined" history kept."""
+
+    room_code: str
+    mode: GameMode
+    inviter_player_id: str
+    inviter_display_name: str
+    invitee_player_id: str
+    created_at: str
+
+
 class RoomState(BaseModel):
     """Full room view returned by GET /rooms/{code}."""
 
@@ -188,3 +224,4 @@ class RoomState(BaseModel):
     is_complete: bool
     next_player_id: str | None = None  # co-op only, while not yet complete
     answer: list[int] | None = None  # dev-only, X-Debug-Answer - see Room.answer
+    invites: list[Invite] = Field(default_factory=list)  # pending, this room's own view

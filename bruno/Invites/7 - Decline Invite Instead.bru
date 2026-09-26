@@ -1,0 +1,20 @@
+meta {
+  name: 7 - Decline Invite Instead
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/rooms/{{inviteRoomCode}}/invites/{{inviteePlayerId}}/decline
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  // Alternative to "6 - Accept Invite" against the same invite - run
+  // "4 - Create Invite" again first if you already ran Accept, since that
+  // one already consumed the invite this was testing.
+  if (!bru.getVar("inviteRoomCode") || !bru.getVar("inviteePlayerId")) {
+    throw new Error('Run "4 - Create Invite" first.');
+  }
+}

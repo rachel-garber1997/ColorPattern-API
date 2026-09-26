@@ -8,6 +8,7 @@ from aws_lambda_powertools.event_handler import APIGatewayHttpResolver, Response
 from aws_lambda_powertools.utilities.typing import LambdaContext
 
 from app.exceptions import (
+    AlreadyInRoomError,
     CannotFriendSelfError,
     CannotLeaveStartedRoomError,
     DomainError,
@@ -16,6 +17,8 @@ from app.exceptions import (
     GameAlreadyCompleteError,
     GuessLimitReachedError,
     HostCannotLeaveRoomError,
+    InviteNotFoundError,
+    NotFriendsError,
     NotRoomCreatorError,
     NotYourTurnError,
     PlayerNotInRoomError,
@@ -55,9 +58,11 @@ def _error_response(status_code: int, ex: Exception) -> Response:
     )
 
 
-@app.exception_handler([RoomNotFoundError, FriendNotFoundError, FriendCodeNotFoundError])
+@app.exception_handler(
+    [RoomNotFoundError, FriendNotFoundError, FriendCodeNotFoundError, InviteNotFoundError]
+)
 def handle_room_not_found(
-    ex: RoomNotFoundError | FriendNotFoundError | FriendCodeNotFoundError,
+    ex: RoomNotFoundError | FriendNotFoundError | FriendCodeNotFoundError | InviteNotFoundError,
 ) -> Response:
     return _error_response(404, ex)
 
@@ -67,8 +72,8 @@ def handle_player_not_in_room(ex: PlayerNotInRoomError | NotRoomCreatorError) ->
     return _error_response(403, ex)
 
 
-@app.exception_handler(CannotFriendSelfError)
-def handle_cannot_friend_self(ex: CannotFriendSelfError) -> Response:
+@app.exception_handler([CannotFriendSelfError, NotFriendsError])
+def handle_cannot_friend_self(ex: CannotFriendSelfError | NotFriendsError) -> Response:
     return _error_response(400, ex)
 
 
@@ -83,6 +88,7 @@ def handle_cannot_friend_self(ex: CannotFriendSelfError) -> Response:
         GuessLimitReachedError,
         HostCannotLeaveRoomError,
         CannotLeaveStartedRoomError,
+        AlreadyInRoomError,
     ]
 )
 def handle_conflict(ex: DomainError) -> Response:

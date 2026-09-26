@@ -1,0 +1,23 @@
+meta {
+  name: 2 - Setup - Get Invitee Friend Code
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/players/{{inviteePlayerId}}/friend-code
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  if (!bru.getVar("inviteePlayerId")) {
+    bru.setVar("inviteePlayerId", "invitee-" + Math.random().toString(36).slice(2, 10));
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    bru.setVar("inviteeFriendCode", res.getBody().friend_code);
+  }
+}

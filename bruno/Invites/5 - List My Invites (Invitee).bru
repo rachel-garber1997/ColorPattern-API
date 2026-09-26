@@ -1,0 +1,17 @@
+meta {
+  name: 5 - List My Invites (Invitee)
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/players/{{inviteePlayerId}}/invites
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  if (!bru.getVar("inviteePlayerId")) {
+    throw new Error('inviteePlayerId is not set - run "Setup - Get Invitee Friend Code" first.');
+  }
+}

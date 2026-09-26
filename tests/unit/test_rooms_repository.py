@@ -4,10 +4,13 @@ import pytest
 from pydantic import ValidationError
 
 from app.exceptions import (
+    AlreadyInRoomError,
     CannotLeaveStartedRoomError,
     GameAlreadyCompleteError,
     GuessLimitReachedError,
     HostCannotLeaveRoomError,
+    InviteNotFoundError,
+    NotFriendsError,
     NotRoomCreatorError,
     NotYourTurnError,
     PlayerNotInRoomError,
@@ -892,3 +895,118 @@ def test_set_hidden_solo_room_deletes_immediately(repository):
 
     with pytest.raises(RoomNotFoundError):
         repository.get_room(room.code)
+
+
+def test_create_invite_requires_friendship(repository, players_repository):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+
+    with pytest.raises(NotFriendsError):
+        repository.create_invite(room.code, CREATOR_ID, "bob")
+
+
+def test_create_invite_requires_inviter_to_be_a_member(repository, players_repository):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    bob_code = players_repository.get_or_create_friend_code("bob")
+    players_repository.add_friend("outsider", bob_code, nickname="Bob")
+
+    with pytest.raises(PlayerNotInRoomError):
+        repository.create_invite(room.code, "outsider", "bob")
+
+
+def test_create_invite_rejects_someone_already_in_the_room(repository, players_repository):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    _join(repository, room, "alice", "Alice")
+    alice_code = players_repository.get_or_create_friend_code("alice")
+    players_repository.add_friend(CREATOR_ID, alice_code, nickname="Alice")
+
+    with pytest.raises(AlreadyInRoomError):
+        repository.create_invite(room.code, CREATOR_ID, "alice")
+
+
+def test_create_invite_appears_on_both_the_room_and_the_invitee(repository, players_repository):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    bob_code = players_repository.get_or_create_friend_code("bob")
+    players_repository.add_friend(CREATOR_ID, bob_code, nickname="Bob")
+
+    invite = repository.create_invite(room.code, CREATOR_ID, "bob")
+
+    assert invite.room_code == room.code
+    assert invite.inviter_player_id == CREATOR_ID
+    assert invite.inviter_display_name == CREATOR_NAME
+    assert invite.invitee_player_id == "bob"
+
+    # The room's own view of who's been invited.
+    state = repository.get_room(room.code)
+    assert [i.invitee_player_id for i in state.invites] == ["bob"]
+
+    # Bob's own view - reachable without knowing the room code up front.
+    bob_invites = repository.list_invites_for_player("bob")
+    assert [i.room_code for i in bob_invites] == [room.code]
+
+
+def test_create_invite_is_idempotent(repository, players_repository):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    bob_code = players_repository.get_or_create_friend_code("bob")
+    players_repository.add_friend(CREATOR_ID, bob_code, nickname="Bob")
+
+    repository.create_invite(room.code, CREATOR_ID, "bob")
+    repository.create_invite(room.code, CREATOR_ID, "bob")  # re-invite - should not duplicate
+
+    assert len(repository.list_invites_for_player("bob")) == 1
+
+
+def test_accept_invite_joins_the_room_and_clears_the_invite(repository, players_repository):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    bob_code = players_repository.get_or_create_friend_code("bob")
+    players_repository.add_friend(CREATOR_ID, bob_code, nickname="Bob")
+    repository.create_invite(room.code, CREATOR_ID, "bob")
+
+    player = repository.accept_invite(room.code, "bob", "Bobby")
+
+    assert player.player_id == "bob"
+    assert player.display_name == "Bobby"
+    state = repository.get_room(room.code)
+    assert "bob" in {p.player_id for p in state.players}
+    assert state.invites == []
+    assert repository.list_invites_for_player("bob") == []
+
+
+def test_accept_invite_respects_room_full(repository, players_repository):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    _fill_room(repository, room)
+    dave_code = players_repository.get_or_create_friend_code("dave")
+    players_repository.add_friend(CREATOR_ID, dave_code, nickname="Dave")
+    repository.create_invite(room.code, CREATOR_ID, "dave")
+
+    # create_invite doesn't pre-check capacity - join_room is still the one
+    # source of truth for whether a join is actually allowed to happen.
+    with pytest.raises(RoomFullError):
+        repository.accept_invite(room.code, "dave", "Dave")
+
+
+def test_accept_invite_unknown_raises(repository):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+
+    with pytest.raises(InviteNotFoundError):
+        repository.accept_invite(room.code, "bob", "Bobby")
+
+
+def test_decline_invite_clears_it_without_joining(repository, players_repository):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    bob_code = players_repository.get_or_create_friend_code("bob")
+    players_repository.add_friend(CREATOR_ID, bob_code, nickname="Bob")
+    repository.create_invite(room.code, CREATOR_ID, "bob")
+
+    repository.decline_invite(room.code, "bob")
+
+    state = repository.get_room(room.code)
+    assert "bob" not in {p.player_id for p in state.players}
+    assert state.invites == []
+    assert repository.list_invites_for_player("bob") == []
+
+
+def test_decline_invite_unknown_raises(repository):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+
+    with pytest.raises(InviteNotFoundError):
+        repository.decline_invite(room.code, "bob")

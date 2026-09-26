@@ -1,0 +1,31 @@
+meta {
+  name: 4 - Create Invite
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/rooms/{{inviteRoomCode}}/invites
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "player_id": "{{inviteHostPlayerId}}",
+    "friend_player_id": "{{inviteePlayerId}}"
+  }
+}
+
+script:pre-request {
+  if (!bru.getVar("inviteRoomCode")) {
+    throw new Error('inviteRoomCode is not set - run "Setup - Create Room" first.');
+  }
+  if (!bru.getVar("inviteePlayerId")) {
+    throw new Error('inviteePlayerId is not set - run "Setup - Get Invitee Friend Code" first.');
+  }
+}

@@ -9,10 +9,13 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from app.exceptions import (
+    AlreadyInRoomError,
     CannotLeaveStartedRoomError,
     GameAlreadyCompleteError,
     GuessLimitReachedError,
     HostCannotLeaveRoomError,
+    InviteNotFoundError,
+    NotFriendsError,
     NotRoomCreatorError,
     NotYourTurnError,
     PlayerNotInRoomError,
@@ -25,6 +28,7 @@ from app.exceptions import (
 from app.models.room import (
     GameMode,
     Guess,
+    Invite,
     Player,
     PlayerResult,
     Room,
@@ -492,6 +496,18 @@ class RoomsRepository:
             for i in items
             if i["SK"].startswith("RESULT#")
         ]
+        invites = [
+            Invite(
+                room_code=i["room_code"],
+                mode=GameMode(i["mode"]),
+                inviter_player_id=i["inviter_player_id"],
+                inviter_display_name=i["inviter_display_name"],
+                invitee_player_id=i["invitee_player_id"],
+                created_at=i["created_at"],
+            )
+            for i in items
+            if i["SK"].startswith("INVITE#")
+        ]
         is_solved = any(i["SK"] == "SOLVED" for i in items)
         is_full = len(players) >= MAX_PLAYERS
         started_item = next((i for i in items if i["SK"] == "STARTED"), None)
@@ -532,6 +548,7 @@ class RoomsRepository:
             solved=solved,
             is_complete=is_complete,
             next_player_id=next_player_id,
+            invites=invites,
             answer=[int(v) for v in metadata["answer"]] if reveal_answer else None,
         )
 
@@ -794,3 +811,116 @@ class RoomsRepository:
             correct_spot=correct_spot,
             guessed_at=now,
         )
+
+    # --- invites ------------------------------------------------------
+    #
+    # An invite lives as two mirrored items - PK=ROOM#<code>,
+    # SK=INVITE#<inviteeId> (so the room can show who's been invited) and
+    # PK=PROFILE#<inviteeId>, SK=INVITE#<code> (so the invitee can see every
+    # invite waiting for them without knowing any room codes) - the same
+    # two-copies-in-sync idiom PlayersRepository uses for friendships,
+    # just spanning a room's partition instead of two players' partitions.
+    # Both carry the room's own ttl, so an invite to a room that closes or
+    # expires disappears from the invitee's list too, with no separate
+    # cleanup pass needed.
+
+    def create_invite(self, code: str, inviter_player_id: str, invitee_player_id: str) -> Invite:
+        pk = f"ROOM#{code}"
+        metadata = self._table.get_item(Key={"PK": pk, "SK": "METADATA"}).get("Item")
+        if metadata is None:
+            raise RoomNotFoundError(code)
+
+        players = self._table.query(
+            KeyConditionExpression=Key("PK").eq(pk) & Key("SK").begins_with("PLAYER#"),
+        ).get("Items", [])
+        inviter = next((p for p in players if p["player_id"] == inviter_player_id), None)
+        if inviter is None:
+            raise PlayerNotInRoomError(code, inviter_player_id)
+        if any(p["player_id"] == invitee_player_id for p in players):
+            raise AlreadyInRoomError(code, invitee_player_id)
+
+        # Invites can only reach a friend - there's no other way to address
+        # someone with one, by design (see the API README's Friends section).
+        friendship = self._table.get_item(
+            Key={"PK": f"PROFILE#{inviter_player_id}", "SK": f"FRIEND#{invitee_player_id}"}
+        ).get("Item")
+        if friendship is None:
+            raise NotFriendsError(inviter_player_id, invitee_player_id)
+
+        now = _now_iso()
+        invite_fields = {
+            "room_code": code,
+            "mode": metadata["mode"],
+            "inviter_player_id": inviter_player_id,
+            "inviter_display_name": inviter["display_name"],
+            "invitee_player_id": invitee_player_id,
+            "created_at": now,
+        }
+        ttl = int(metadata["ttl"])
+        # Plain puts, not conditional - re-inviting the same friend (e.g. a
+        # double-tap, or they missed the first one) just refreshes the
+        # invite's timestamp rather than erroring or duplicating it.
+        self._table.put_item(
+            Item={"PK": pk, "SK": f"INVITE#{invitee_player_id}", "ttl": ttl, **invite_fields}
+        )
+        self._table.put_item(
+            Item={
+                "PK": f"PROFILE#{invitee_player_id}",
+                "SK": f"INVITE#{code}",
+                "ttl": ttl,
+                **invite_fields,
+            }
+        )
+        return Invite(**invite_fields)
+
+    def list_invites_for_player(self, player_id: str) -> list[Invite]:
+        items = self._table.query(
+            KeyConditionExpression=Key("PK").eq(f"PROFILE#{player_id}")
+            & Key("SK").begins_with("INVITE#"),
+        ).get("Items", [])
+        invites = [
+            Invite(
+                room_code=i["room_code"],
+                mode=GameMode(i["mode"]),
+                inviter_player_id=i["inviter_player_id"],
+                inviter_display_name=i["inviter_display_name"],
+                invitee_player_id=i["invitee_player_id"],
+                created_at=i["created_at"],
+            )
+            for i in items
+        ]
+        return sorted(invites, key=lambda inv: inv.created_at, reverse=True)
+
+    def accept_invite(self, code: str, invitee_player_id: str, display_name: str) -> Player:
+        pk = f"ROOM#{code}"
+        invite = self._table.get_item(Key={"PK": pk, "SK": f"INVITE#{invitee_player_id}"}).get(
+            "Item"
+        )
+        if invite is None:
+            raise InviteNotFoundError(code, invitee_player_id)
+
+        metadata = self._table.get_item(Key={"PK": pk, "SK": "METADATA"}).get("Item")
+        if metadata is None:
+            raise RoomNotFoundError(code)
+
+        # join_room already enforces every real invariant (room full,
+        # already started/complete) - accepting an invite is still a real
+        # join, never a bypass of any of that. The room's actual mode is
+        # looked up here rather than trusted from the client, since an
+        # invite already unambiguously names one specific room.
+        player = self.join_room(code, GameMode(metadata["mode"]), invitee_player_id, display_name)
+        self._delete_invite(code, invitee_player_id)
+        return player
+
+    def decline_invite(self, code: str, invitee_player_id: str) -> None:
+        pk = f"ROOM#{code}"
+        invite = self._table.get_item(Key={"PK": pk, "SK": f"INVITE#{invitee_player_id}"}).get(
+            "Item"
+        )
+        if invite is None:
+            raise InviteNotFoundError(code, invitee_player_id)
+        self._delete_invite(code, invitee_player_id)
+
+    def _delete_invite(self, code: str, invitee_player_id: str) -> None:
+        self._table.delete_item(Key={"PK": f"ROOM#{code}", "SK": f"INVITE#{invitee_player_id}"})
+        self._table.delete_item(Key={"PK": f"PROFILE#{invitee_player_id}", "SK": f"INVITE#{code}"})

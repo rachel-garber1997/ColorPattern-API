@@ -1,0 +1,41 @@
+meta {
+  name: 1 - Setup - Create Room
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/rooms
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "mode": "competitive",
+    "sequence_length": 4,
+    "color_pool_size": 6,
+    "allow_repeats": true,
+    "max_guesses": 10,
+    "player_id": "{{inviteHostPlayerId}}",
+    "display_name": "Host"
+  }
+}
+
+script:pre-request {
+  // Self-contained, independent of the Rooms/Friends folders' own vars -
+  // run this whole folder in order (1-6) to exercise invites end to end.
+  if (!bru.getVar("inviteHostPlayerId")) {
+    bru.setVar("inviteHostPlayerId", "invite-host-" + Math.random().toString(36).slice(2, 10));
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201) {
+    bru.setVar("inviteRoomCode", res.getBody().code);
+  }
+}

@@ -732,3 +732,101 @@ def test_create_room_debug_header_ignored_in_prod(repository, lambda_context, mo
     )
 
     assert json.loads(response["body"])["answer"] is None
+
+
+def test_create_invite_requires_friendship(
+    repository, players_repository, lambda_context, monkeypatch
+):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository, GameMode.COMPETITIVE)
+
+    response = app.resolve(
+        make_event(
+            "POST",
+            f"/rooms/{room.code}/invites",
+            body={"player_id": CREATOR_ID, "friend_player_id": "bob"},
+        ),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 400
+
+
+def test_create_invite_then_accept_joins_the_room(
+    repository, players_repository, lambda_context, monkeypatch
+):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    bob_code = players_repository.get_or_create_friend_code("bob")
+    players_repository.add_friend(CREATOR_ID, bob_code, nickname="Bob")
+
+    invite_response = app.resolve(
+        make_event(
+            "POST",
+            f"/rooms/{room.code}/invites",
+            body={"player_id": CREATOR_ID, "friend_player_id": "bob"},
+        ),
+        lambda_context,
+    )
+    assert invite_response["statusCode"] == 201
+
+    bob_invites = app.resolve(make_event("GET", "/players/bob/invites"), lambda_context)
+    assert [i["room_code"] for i in json.loads(bob_invites["body"])["invites"]] == [room.code]
+
+    accept_response = app.resolve(
+        make_event(
+            "POST",
+            f"/rooms/{room.code}/invites/bob/accept",
+            body={"display_name": "Bobby"},
+        ),
+        lambda_context,
+    )
+
+    assert accept_response["statusCode"] == 201
+    assert json.loads(accept_response["body"])["player_id"] == "bob"
+
+    room_state = app.resolve(make_event("GET", f"/rooms/{room.code}"), lambda_context)
+    body = json.loads(room_state["body"])
+    assert "bob" in {p["player_id"] for p in body["players"]}
+    assert body["invites"] == []
+
+
+def test_decline_invite_does_not_join(repository, players_repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    bob_code = players_repository.get_or_create_friend_code("bob")
+    players_repository.add_friend(CREATOR_ID, bob_code, nickname="Bob")
+    app.resolve(
+        make_event(
+            "POST",
+            f"/rooms/{room.code}/invites",
+            body={"player_id": CREATOR_ID, "friend_player_id": "bob"},
+        ),
+        lambda_context,
+    )
+
+    response = app.resolve(
+        make_event("POST", f"/rooms/{room.code}/invites/bob/decline"), lambda_context
+    )
+
+    assert response["statusCode"] == 204
+    room_state = app.resolve(make_event("GET", f"/rooms/{room.code}"), lambda_context)
+    body = json.loads(room_state["body"])
+    assert "bob" not in {p["player_id"] for p in body["players"]}
+    assert body["invites"] == []
+
+
+def test_accept_unknown_invite_returns_404(repository, lambda_context, monkeypatch):
+    monkeypatch.setattr(rooms_module, "repository", repository)
+    room = _create_room(repository, GameMode.COMPETITIVE)
+
+    response = app.resolve(
+        make_event(
+            "POST",
+            f"/rooms/{room.code}/invites/bob/accept",
+            body={"display_name": "Bobby"},
+        ),
+        lambda_context,
+    )
+
+    assert response["statusCode"] == 404

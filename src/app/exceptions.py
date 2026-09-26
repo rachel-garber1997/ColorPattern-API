@@ -100,3 +100,27 @@ class FriendNotFoundError(DomainError):
         self.player_id = player_id
         self.friend_player_id = friend_player_id
         super().__init__(f"Player '{player_id}' has no friend '{friend_player_id}'")
+
+
+class NotFriendsError(DomainError):
+    def __init__(self, player_id: str, friend_player_id: str):
+        self.player_id = player_id
+        self.friend_player_id = friend_player_id
+        super().__init__(
+            f"Player '{friend_player_id}' is not one of player '{player_id}''s friends - "
+            "invites can only be sent to friends"
+        )
+
+
+class AlreadyInRoomError(DomainError):
+    def __init__(self, code: str, player_id: str):
+        self.code = code
+        self.player_id = player_id
+        super().__init__(f"Player '{player_id}' is already in room '{code}'")
+
+
+class InviteNotFoundError(DomainError):
+    def __init__(self, code: str, invitee_player_id: str):
+        self.code = code
+        self.invitee_player_id = invitee_player_id
+        super().__init__(f"No pending invite for player '{invitee_player_id}' in room '{code}'")

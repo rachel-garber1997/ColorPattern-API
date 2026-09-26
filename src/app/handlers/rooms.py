@@ -11,6 +11,8 @@ from pydantic import ValidationError
 
 from app.models.room import (
     GuessSubmit,
+    InviteAccept,
+    InviteCreate,
     PlayerJoin,
     RoomClose,
     RoomCreate,
@@ -184,3 +186,45 @@ def submit_guess(code: str):
         content_type=content_types.APPLICATION_JSON,
         body=guess.model_dump_json(),
     )
+
+
+@router.post("/rooms/<code>/invites")
+def create_invite(code: str):
+    try:
+        payload = InviteCreate.model_validate(router.current_event.json_body)
+    except ValidationError as exc:
+        raise BadRequestError(str(exc)) from exc
+
+    invite = repository.create_invite(code.upper(), payload.player_id, payload.friend_player_id)
+    return Response(
+        status_code=201,
+        content_type=content_types.APPLICATION_JSON,
+        body=invite.model_dump_json(),
+    )
+
+
+@router.get("/players/<player_id>/invites")
+def list_invites(player_id: str):
+    invites = repository.list_invites_for_player(player_id)
+    return {"invites": [i.model_dump() for i in invites]}
+
+
+@router.post("/rooms/<code>/invites/<invitee_player_id>/accept")
+def accept_invite(code: str, invitee_player_id: str):
+    try:
+        payload = InviteAccept.model_validate(router.current_event.json_body)
+    except ValidationError as exc:
+        raise BadRequestError(str(exc)) from exc
+
+    player = repository.accept_invite(code.upper(), invitee_player_id, payload.display_name)
+    return Response(
+        status_code=201,
+        content_type=content_types.APPLICATION_JSON,
+        body=player.model_dump_json(),
+    )
+
+
+@router.post("/rooms/<code>/invites/<invitee_player_id>/decline")
+def decline_invite(code: str, invitee_player_id: str):
+    repository.decline_invite(code.upper(), invitee_player_id)
+    return Response(status_code=204)

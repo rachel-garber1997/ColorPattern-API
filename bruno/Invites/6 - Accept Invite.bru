@@ -1,0 +1,29 @@
+meta {
+  name: 6 - Accept Invite
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/rooms/{{inviteRoomCode}}/invites/{{inviteePlayerId}}/accept
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "display_name": "Invitee"
+  }
+}
+
+script:pre-request {
+  // Run this OR "7 - Decline Invite Instead", not both, against the same
+  // invite from "4 - Create Invite" - accepting (or declining) consumes it.
+  if (!bru.getVar("inviteRoomCode") || !bru.getVar("inviteePlayerId")) {
+    throw new Error('Run "4 - Create Invite" first.');
+  }
+}

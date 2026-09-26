@@ -221,6 +221,33 @@ An existing friendship pointing at that old id is never cleaned up automatically
 unreachable. Re-friending someone in that situation means exchanging a fresh code, the same as
 meeting for the first time - this is an accepted trade-off of having no accounts, not a bug.
 
+### Invites
+
+Invites are addressed only to friends - there's no other way to reach someone with one - and, unlike
+a friendship, are tied to one specific room, so they live and die with it: each invite is mirrored as
+two items, both carrying the room's own `ttl`, so an invite to a room that closes or expires
+disappears from the invitee's list too, with nothing extra to clean up.
+
+| Item | PK | SK | Notes |
+|---|---|---|---|
+| Invite (room's view) | `ROOM#<code>` | `INVITE#<inviteePlayerId>` | who's been invited and hasn't responded - deleted (and everything else in the partition with it) whenever the room closes, expires, or is garbage-collected |
+| Invite (invitee's view) | `PROFILE#<inviteePlayerId>` | `INVITE#<code>` | lets the invitee see every invite waiting for them without knowing any room codes up front |
+
+**Sending one:** `POST /rooms/{code}/invites` (`player_id` the inviter, `friend_player_id` the
+invitee) requires the inviter to already be a member of the room (`403` otherwise) and the invitee to
+already be one of the inviter's friends (`400` otherwise, `NotFriendsError`) - there's no way to spam
+an invite at a stranger. `409` if the invitee is already in the room. Re-inviting the same friend is
+idempotent (refreshes the invite rather than erroring or duplicating it), and `GET /rooms/{code}`'s
+`invites` field is exactly this room's pending invites, at no extra query cost (it's already fetching
+the whole partition).
+
+**Responding:** `POST /rooms/{code}/invites/{inviteePlayerId}/accept` (`display_name`) is a real join -
+it calls the exact same join logic `POST /rooms/{code}/players` does (room full, already started/
+complete, all of it), just with the room's mode looked up server-side instead of trusted from the
+client, since an invite already unambiguously names one room. `POST .../decline` just removes the
+invite. Either way, both mirrored copies are deleted - there's no "declined" history kept, and no
+separate way to retract an invite once sent (a natural follow-up, not built yet).
+
 **Creator / starting:** `POST /rooms` requires `player_id`/`display_name` for the creator, who is
 auto-joined as the room's first player and recorded as `created_by`. Only that player can call
 `POST /rooms/{code}/start` (`403` for anyone else). What starting does to *joining* differs by
@@ -333,6 +360,10 @@ reference to it - once nothing can reach it any more, there's no reason to wait.
 | GET    | `/players/{playerId}/friends` | Yes | This player's friends, alphabetical by nickname (or player_id if unnamed) |
 | PUT    | `/players/{playerId}/friends/{friendPlayerId}` | Yes | Rename a friend (`nickname`) - only this player's own copy of the friendship; `404` if not friends |
 | DELETE | `/players/{playerId}/friends/{friendPlayerId}` | Yes | Remove a friend (no body) - `204`, idempotent, unilateral (doesn't affect their side) |
+| POST   | `/rooms/{code}/invites` | Yes | Invite a friend to this room (`player_id` inviter, `friend_player_id` invitee) - `403` if inviter isn't a member, `400` if not friends, `409` if already in the room |
+| GET    | `/players/{playerId}/invites` | Yes | Every pending invite addressed to this player, most recent first |
+| POST   | `/rooms/{code}/invites/{inviteePlayerId}/accept` | Yes | Accept an invite (`display_name`) - joins the room via the same rules `POST /rooms/{code}/players` uses, then clears the invite; `404` if no such invite |
+| POST   | `/rooms/{code}/invites/{inviteePlayerId}/decline` | Yes | Decline an invite (no body) - `204`, clears it without joining; `404` if no such invite |
 
 ```bash
 curl "$API_URL/health"
