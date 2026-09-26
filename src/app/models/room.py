@@ -151,6 +151,18 @@ class RoomSummary(BaseModel):
     max_players: int
     started: bool
     is_complete: bool
+    # Whether the player this list was requested for has personally finished
+    # their part of this room - for competitive, they have a RESULT#; for
+    # co-op there's no per-player split, so this just mirrors is_complete.
+    # Lets a client tell "it's your turn" apart from "waiting on others"
+    # without pulling the full room state for every row in the list.
+    has_current_player_finished: bool
+    # Only meaningful once is_complete is true (None otherwise, including
+    # "finished but still waiting on others"): whether this player is one of
+    # the (possibly tied) best finishers - solved it, and in no more guesses
+    # than anyone else who solved it. A client shouldn't declare "you won" or
+    # "you lost" before this is set.
+    did_current_player_win: bool | None = None
 
 
 class RoomState(BaseModel):

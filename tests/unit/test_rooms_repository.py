@@ -737,6 +737,75 @@ def test_list_rooms_for_player_reflects_started_and_complete(repository, dynamod
     assert done.is_complete is True
 
 
+def test_list_rooms_for_player_flags_when_current_player_has_finished(
+    repository, dynamodb_resource
+):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    _join(repository, room, "alice", "Alice")
+    answer = _room_answer(dynamodb_resource, room.code)
+
+    repository.submit_guess(room.code, CREATOR_ID, answer)
+
+    creator_summary = repository.list_rooms_for_player(CREATOR_ID)[0]
+    alice_summary = repository.list_rooms_for_player("alice")[0]
+
+    # Alice hasn't finished yet, so the room as a whole isn't complete - "won"
+    # can't be decided for either player until it is.
+    assert creator_summary.has_current_player_finished is True
+    assert creator_summary.is_complete is False
+    assert creator_summary.did_current_player_win is None
+    assert alice_summary.has_current_player_finished is False
+    assert alice_summary.did_current_player_win is None
+
+
+def test_list_rooms_for_player_flags_win_and_loss_once_room_complete(repository, dynamodb_resource):
+    room = _create_room(repository, GameMode.COMPETITIVE, max_guesses=2)
+    _join(repository, room, "alice", "Alice")
+    answer = _room_answer(dynamodb_resource, room.code)
+    wrong = _shifted(answer, 6)
+
+    repository.submit_guess(room.code, CREATOR_ID, answer)
+    repository.submit_guess(room.code, "alice", wrong)
+    repository.submit_guess(room.code, "alice", wrong)  # exhausts guesses, never solves
+
+    creator_summary = repository.list_rooms_for_player(CREATOR_ID)[0]
+    alice_summary = repository.list_rooms_for_player("alice")[0]
+
+    assert creator_summary.is_complete is True
+    assert creator_summary.did_current_player_win is True
+    assert alice_summary.has_current_player_finished is True
+    assert alice_summary.did_current_player_win is False
+
+
+def test_list_rooms_for_player_treats_tie_as_a_win_for_both(repository, dynamodb_resource):
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    _join(repository, room, "alice", "Alice")
+    answer = _room_answer(dynamodb_resource, room.code)
+
+    repository.submit_guess(room.code, CREATOR_ID, answer)
+    repository.submit_guess(room.code, "alice", answer)
+
+    creator_summary = repository.list_rooms_for_player(CREATOR_ID)[0]
+    alice_summary = repository.list_rooms_for_player("alice")[0]
+
+    assert creator_summary.did_current_player_win is True
+    assert alice_summary.did_current_player_win is True
+
+
+def test_list_rooms_for_player_coop_finishes_and_wins_together(repository, dynamodb_resource):
+    room = _create_room(repository, GameMode.COOP)
+    _fill_room(repository, room)
+    answer = _room_answer(dynamodb_resource, room.code)
+
+    for player_id in [CREATOR_ID, "player0", "player1"]:
+        repository.submit_guess(room.code, player_id, _shifted(answer, 6))
+    repository.submit_guess(room.code, "player2", answer)  # solves it
+
+    summary = repository.list_rooms_for_player(CREATOR_ID)[0]
+    assert summary.has_current_player_finished is True
+    assert summary.did_current_player_win is True
+
+
 def test_list_rooms_for_player_skips_closed_rooms(repository):
     room = _create_room(repository, GameMode.COOP)
     repository.close_room(room.code, CREATOR_ID)

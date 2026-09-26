@@ -563,6 +563,7 @@ class RoomsRepository:
                 # Expired (TTL) or closed since this player joined it -
                 # nothing to show for a room that no longer exists.
                 continue
+            has_finished, did_win = self._current_player_outcome(state, player_id)
             summaries.append(
                 RoomSummary(
                     code=state.code,
@@ -573,9 +574,38 @@ class RoomsRepository:
                     max_players=MAX_PLAYERS,
                     started=state.started,
                     is_complete=state.is_complete,
+                    has_current_player_finished=has_finished,
+                    did_current_player_win=did_win,
                 )
             )
         return summaries
+
+    @staticmethod
+    def _current_player_outcome(state: RoomState, player_id: str) -> tuple[bool, bool | None]:
+        """Whether `player_id` has personally finished this room, and - only
+        once the whole room is complete - whether they're one of its
+        (possibly tied) best finishers. Co-op has no per-player split, so a
+        player "finishes" exactly when the room does, and there's no loss
+        state yet (see README's co-op completion gap), so a complete co-op
+        room is always a win for everyone in it.
+        """
+        if state.mode != GameMode.COMPETITIVE:
+            return state.is_complete, (True if state.is_complete else None)
+
+        my_result = next((r for r in state.results if r.player_id == player_id), None)
+        has_finished = my_result is not None
+        if not state.is_complete:
+            return has_finished, None
+
+        solved_counts = [r.guess_count for r in state.results if r.solved]
+        best = min(solved_counts, default=None)
+        did_win = bool(
+            my_result is not None
+            and my_result.solved
+            and best is not None
+            and my_result.guess_count == best
+        )
+        return has_finished, did_win
 
     def _query_partition(self, pk: str) -> list[dict]:
         items: list[dict] = []

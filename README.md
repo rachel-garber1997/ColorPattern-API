@@ -252,6 +252,16 @@ just enough to sort it into a "waiting to start / in progress / done" list (`sta
 closed or expired (7-day TTL) are silently skipped rather than erroring the whole list, and so are
 any this player has hidden (see below).
 
+Each row also carries `has_current_player_finished` and `did_current_player_win` - personalized to
+whichever `player_id` the list was requested for, not the room as a whole. `has_current_player_finished`
+is true once *that* player has a `RESULT#` (competitive) or the room is complete (co-op, which has no
+per-player split). `did_current_player_win` stays `null` until `is_complete` is true - a room where
+someone's still playing can't yet say who won, since they could still tie or beat the current best - and
+once complete, it's true for every player tied for the fewest guesses among those who actually solved it
+(a genuine tie is a win for everyone in it, not just whoever's row happens to sort first). This is what
+lets a client show "Your Turn" / "Waiting on Others" / "You Won" / "You Lost" per room without fetching
+each one's full state.
+
 **Hiding:** a player who's finished but is still waiting on others (or who just wants to declutter
 their own list) can remove a room from their own `GET /players/{playerId}/rooms` without affecting
 anyone else, via `PUT /rooms/{code}/players/{playerId}/hidden` (body `{"hidden": true}`, defaults
