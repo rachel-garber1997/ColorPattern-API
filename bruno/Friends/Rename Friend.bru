@@ -1,0 +1,27 @@
+meta {
+  name: Rename Friend
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{baseUrl}}/players/{{friendBobPlayerId}}/friends/{{friendAlicePlayerId}}
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "nickname": "Ali"
+  }
+}
+
+script:pre-request {
+  if (!bru.getVar("friendBobPlayerId") || !bru.getVar("friendAlicePlayerId")) {
+    throw new Error('Run "Add Friend" first.');
+  }
+}

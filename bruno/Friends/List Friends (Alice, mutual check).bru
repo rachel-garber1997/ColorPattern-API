@@ -1,0 +1,20 @@
+meta {
+  name: List Friends (Alice, mutual check)
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/players/{{friendAlicePlayerId}}/friends
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  // Redeeming Alice's code was the whole handshake - alice should already
+  // have bob as a friend too, with no action of her own, and nickname null
+  // since she never chose one.
+  if (!bru.getVar("friendAlicePlayerId")) {
+    throw new Error('friendAlicePlayerId is not set - run "Get Friend Code" first.');
+  }
+}

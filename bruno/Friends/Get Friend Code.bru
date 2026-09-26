@@ -1,0 +1,26 @@
+meta {
+  name: Get Friend Code
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/players/{{friendAlicePlayerId}}/friend-code
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  // Independent identities from the Rooms flow's playerId/hostPlayerId -
+  // friends aren't tied to any room. Only generated once per collection
+  // run, so re-running this request fetches the same permanent code.
+  if (!bru.getVar("friendAlicePlayerId")) {
+    bru.setVar("friendAlicePlayerId", "alice-" + Math.random().toString(36).slice(2, 10));
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    bru.setVar("friendCode", res.getBody().friend_code);
+  }
+}

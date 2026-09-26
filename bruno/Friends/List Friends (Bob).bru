@@ -1,0 +1,17 @@
+meta {
+  name: List Friends (Bob)
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/players/{{friendBobPlayerId}}/friends
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  if (!bru.getVar("friendBobPlayerId")) {
+    throw new Error('friendBobPlayerId is not set - run "Add Friend" first.');
+  }
+}

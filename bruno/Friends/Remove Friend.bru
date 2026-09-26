@@ -1,0 +1,17 @@
+meta {
+  name: Remove Friend
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{baseUrl}}/players/{{friendBobPlayerId}}/friends/{{friendAlicePlayerId}}
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  if (!bru.getVar("friendBobPlayerId") || !bru.getVar("friendAlicePlayerId")) {
+    throw new Error('Run "Add Friend" first.');
+  }
+}

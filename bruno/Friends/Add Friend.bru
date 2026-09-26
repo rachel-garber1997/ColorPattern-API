@@ -1,0 +1,31 @@
+meta {
+  name: Add Friend
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/players/{{friendBobPlayerId}}/friends
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "friend_code": "{{friendCode}}",
+    "nickname": "Alice"
+  }
+}
+
+script:pre-request {
+  if (!bru.getVar("friendCode")) {
+    throw new Error('friendCode is not set - run "Get Friend Code" first.');
+  }
+  if (!bru.getVar("friendBobPlayerId")) {
+    bru.setVar("friendBobPlayerId", "bob-" + Math.random().toString(36).slice(2, 10));
+  }
+}

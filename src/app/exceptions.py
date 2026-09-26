@@ -81,3 +81,22 @@ class CannotLeaveStartedRoomError(DomainError):
     def __init__(self, code: str):
         self.code = code
         super().__init__(f"Room '{code}' has already started - players can no longer leave")
+
+
+class FriendCodeNotFoundError(DomainError):
+    def __init__(self, friend_code: str):
+        self.friend_code = friend_code
+        super().__init__(f"Friend code '{friend_code}' is not valid")
+
+
+class CannotFriendSelfError(DomainError):
+    def __init__(self, player_id: str):
+        self.player_id = player_id
+        super().__init__(f"Player '{player_id}' cannot add themselves as a friend")
+
+
+class FriendNotFoundError(DomainError):
+    def __init__(self, player_id: str, friend_player_id: str):
+        self.player_id = player_id
+        self.friend_player_id = friend_player_id
+        super().__init__(f"Player '{player_id}' has no friend '{friend_player_id}'")

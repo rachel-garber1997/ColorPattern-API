@@ -189,6 +189,38 @@ one).
 (competitive) or the room (co-op) has used it up, further guesses are rejected with `409` rather
 than silently writing more rows. It doesn't mark anyone as "lost" or affect `is_complete`.
 
+### Friends
+
+A second, unrelated partition family in the same table, for a durable concept a room's `ROOM#<code>`
+partitions were never meant to hold: recurring opponents. There's still no login of any kind - a
+"friend" is just a link between two `player_id`s, the same opaque identifier every other endpoint
+already uses.
+
+| Item | PK | SK | Notes |
+|---|---|---|---|
+| Identity | `PROFILE#<playerId>` | `IDENTITY` | this player's own permanent, shareable `friend_code` - created lazily on first request, the same value forever after |
+| Friend-code lookup | `FRIENDCODE#<code>` | `PROFILE` | reverse index: redeeming a code looks up the `player_id` it belongs to |
+| Friendship | `PROFILE#<playerId>` | `FRIEND#<friendPlayerId>` | this player's own copy of the friendship - `nickname` (nullable), `added_at` |
+
+No `ttl` on any of these - unlike a room, a friendship isn't meant to expire, so these rows live
+until explicitly deleted (or forever, if never removed).
+
+**Redeeming is the whole handshake:** `POST /players/{playerId}/friends` with someone else's
+`friend_code` makes both players friends immediately - there's no separate "request" the other side
+has to accept. The redeemer picks a `nickname` for their new friend; the other side gets a friendship
+row too, but with `nickname: null`, since they never typed one - there's nothing honest to default it
+to (there's no shared "real name" anywhere in this API; `display_name` only ever exists scoped to one
+room). Each side's `nickname` is independent from then on - renaming or removing a friend
+(`PUT`/`DELETE .../friends/{friendPlayerId}`) only ever touches the caller's own row, same as
+`hidden_from_list` on a room never touches what anyone else sees.
+
+**No account recovery:** since `player_id` is just a client-generated UUID with nothing behind it, a
+friend who gets a new phone or reinstalls loses their old identity for good - their `player_id`
+simply stops being anyone's, and a fresh install gets a brand-new one that starts with zero friends.
+An existing friendship pointing at that old id is never cleaned up automatically; it just becomes
+unreachable. Re-friending someone in that situation means exchanging a fresh code, the same as
+meeting for the first time - this is an accepted trade-off of having no accounts, not a bug.
+
 **Creator / starting:** `POST /rooms` requires `player_id`/`display_name` for the creator, who is
 auto-joined as the room's first player and recorded as `created_by`. Only that player can call
 `POST /rooms/{code}/start` (`403` for anyone else). What starting does to *joining* differs by
@@ -296,6 +328,11 @@ reference to it - once nothing can reach it any more, there's no reason to wait.
 | POST   | `/rooms/{code}/start`  | Yes  | Creator-only (`player_id`): returns full room state; blocks further joins in co-op, not in competitive |
 | DELETE | `/rooms/{code}`       | Yes  | Creator-only (`player_id`): closes the room, deleting everything in it - `403` for anyone else |
 | POST   | `/rooms/{code}/guesses`| Yes  | Submit a guess (`player_id`, `sequence`) - returns colors_correct/correct_spot |
+| POST   | `/players/{playerId}/friend-code` | Yes | Get (creating on first call) this player's permanent, shareable friend code |
+| POST   | `/players/{playerId}/friends` | Yes | Redeem someone's friend code (`friend_code`, `nickname`) - `201`, makes both players friends immediately; `404` unknown code, `400` your own code |
+| GET    | `/players/{playerId}/friends` | Yes | This player's friends, alphabetical by nickname (or player_id if unnamed) |
+| PUT    | `/players/{playerId}/friends/{friendPlayerId}` | Yes | Rename a friend (`nickname`) - only this player's own copy of the friendship; `404` if not friends |
+| DELETE | `/players/{playerId}/friends/{friendPlayerId}` | Yes | Remove a friend (no body) - `204`, idempotent, unilateral (doesn't affect their side) |
 
 ```bash
 curl "$API_URL/health"

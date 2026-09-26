@@ -14,6 +14,7 @@ import boto3  # noqa: E402
 import pytest  # noqa: E402
 from moto import mock_aws  # noqa: E402
 
+from app.repository.players_repository import PlayersRepository  # noqa: E402
 from app.repository.rooms_repository import RoomsRepository  # noqa: E402
 
 
@@ -63,3 +64,10 @@ def dynamodb_resource():
 @pytest.fixture
 def repository(dynamodb_resource) -> RoomsRepository:
     return RoomsRepository(table_name=os.environ["TABLE_NAME"], dynamodb_resource=dynamodb_resource)
+
+
+@pytest.fixture
+def players_repository(dynamodb_resource) -> PlayersRepository:
+    return PlayersRepository(
+        table_name=os.environ["TABLE_NAME"], dynamodb_resource=dynamodb_resource
+    )
