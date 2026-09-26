@@ -24,11 +24,18 @@ class FakeSNSClient:
         self.published.append(kwargs)
 
 
-def _guess_insert_event(code: str, turn: int = 1) -> dict:
+def _guess_insert_event(code: str, turn: int = 1, player_id: str | None = None) -> dict:
     """A minimal stand-in for a real DynamoDB Streams record. The handler
-    never reads anything from NewImage beyond PK/SK (it re-fetches the room's
-    current state itself rather than trusting the stream image), so nothing
-    else needs to be realistic here."""
+    only ever reads PK/SK/player_id from NewImage itself (everything else
+    about "what's the room's state now" comes from re-fetching it), so
+    nothing else needs to be realistic here."""
+    image = {"PK": {"S": f"ROOM#{code}"}, "SK": {"S": f"GUESS#{turn:04d}"}}
+    if player_id is not None:
+        image["player_id"] = {"S": player_id}
+    return {"Records": [{"eventName": "INSERT", "dynamodb": {"NewImage": image}}]}
+
+
+def _result_insert_event(code: str, player_id: str) -> dict:
     return {
         "Records": [
             {
@@ -36,7 +43,7 @@ def _guess_insert_event(code: str, turn: int = 1) -> dict:
                 "dynamodb": {
                     "NewImage": {
                         "PK": {"S": f"ROOM#{code}"},
-                        "SK": {"S": f"GUESS#{turn:04d}"},
+                        "SK": {"S": f"RESULT#{player_id}"},
                     }
                 },
             }
@@ -118,7 +125,7 @@ def test_no_notification_after_a_competitive_guess(
     assert fake_sns.published == []
 
 
-def test_no_notification_when_the_coop_guess_finishes_the_round(
+def test_notifies_teammates_but_not_the_guesser_when_coop_round_is_won(
     repository, players_repository, dynamodb_resource, monkeypatch, lambda_context
 ):
     fake_sns = _wire(monkeypatch, repository, players_repository)
@@ -131,11 +138,88 @@ def test_no_notification_when_the_coop_guess_finishes_the_round(
     answer = _room_answer(dynamodb_resource, room.code)
     repository.submit_guess(room.code, CREATOR_ID, answer)  # solves it - round over
 
-    notifications_module.handler(_guess_insert_event(room.code), lambda_context)
+    notifications_module.handler(
+        _guess_insert_event(room.code, player_id=CREATOR_ID), lambda_context
+    )
 
-    # Nobody's turn once the team's done, win or lose - a separate "team
-    # finished" notification is a deliberately different, not yet built
-    # feature, not this one silently standing in for it.
+    # The guesser already knows the outcome synchronously from their own
+    # submitGuess() response - only the teammate who didn't make this guess
+    # needs telling.
+    assert len(fake_sns.published) == 1
+    devices = players_repository.list_device_endpoints("player0")
+    assert fake_sns.published[0]["TargetArn"] == devices[0]["endpoint_arn"]
+    apns_payload = _apns_payload(fake_sns.published[0], "sandbox")
+    assert apns_payload["type"] == "finished"
+    assert apns_payload["mode"] == "coop"
+    assert apns_payload["solved"] is True
+    assert "won" in apns_payload["aps"]["alert"]["body"]
+
+
+def test_notifies_teammates_when_coop_round_is_lost(
+    repository, players_repository, dynamodb_resource, monkeypatch, lambda_context
+):
+    fake_sns = _wire(monkeypatch, repository, players_repository)
+    room = _create_room(repository, GameMode.COOP, max_guesses=1)
+    _join(repository, room, "player0", "Player 0")
+    repository.start_room(room.code, CREATOR_ID)
+    players_repository.register_device_token(CREATOR_ID, "creator-token", "sandbox")
+    players_repository.register_device_token("player0", "player0-token", "sandbox")
+
+    wrong = _shifted(_room_answer(dynamodb_resource, room.code), 6)
+    repository.submit_guess(room.code, CREATOR_ID, wrong)  # exhausts the only guess - a loss
+
+    notifications_module.handler(
+        _guess_insert_event(room.code, player_id=CREATOR_ID), lambda_context
+    )
+
+    assert len(fake_sns.published) == 1
+    apns_payload = _apns_payload(fake_sns.published[0], "sandbox")
+    assert apns_payload["solved"] is False
+    assert "didn't solve" in apns_payload["aps"]["alert"]["body"]
+
+
+def test_notifies_everyone_once_a_competitive_room_completes(
+    repository, players_repository, dynamodb_resource, monkeypatch, lambda_context
+):
+    fake_sns = _wire(monkeypatch, repository, players_repository)
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    _join(repository, room, "alice", "Alice")
+    players_repository.register_device_token(CREATOR_ID, "creator-token", "sandbox")
+    players_repository.register_device_token("alice", "alice-token", "production")
+
+    answer = _room_answer(dynamodb_resource, room.code)
+    repository.submit_guess(room.code, CREATOR_ID, answer)
+    repository.submit_guess(room.code, "alice", answer)  # the last one to finish
+
+    notifications_module.handler(_result_insert_event(room.code, "alice"), lambda_context)
+
+    # Fires for everyone, including whoever's RESULT# just completed the
+    # room - unlike co-op, submit_guess() never tells a competitive player
+    # whether they were the last one to finish.
+    assert len(fake_sns.published) == 2
+    notified = {p["TargetArn"] for p in fake_sns.published}
+    assert notified == {
+        players_repository.list_device_endpoints(CREATOR_ID)[0]["endpoint_arn"],
+        players_repository.list_device_endpoints("alice")[0]["endpoint_arn"],
+    }
+    apns_payload = _apns_payload(fake_sns.published[0], "sandbox")
+    assert apns_payload["type"] == "finished"
+    assert apns_payload["mode"] == "competitive"
+
+
+def test_no_notification_when_competitive_room_not_yet_complete(
+    repository, players_repository, dynamodb_resource, monkeypatch, lambda_context
+):
+    fake_sns = _wire(monkeypatch, repository, players_repository)
+    room = _create_room(repository, GameMode.COMPETITIVE)
+    _join(repository, room, "alice", "Alice")
+    players_repository.register_device_token(CREATOR_ID, "creator-token", "sandbox")
+
+    answer = _room_answer(dynamodb_resource, room.code)
+    repository.submit_guess(room.code, CREATOR_ID, answer)  # alice hasn't finished yet
+
+    notifications_module.handler(_result_insert_event(room.code, CREATOR_ID), lambda_context)
+
     assert fake_sns.published == []
 
 
