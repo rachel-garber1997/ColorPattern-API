@@ -124,3 +124,9 @@ class InviteNotFoundError(DomainError):
         self.code = code
         self.invitee_player_id = invitee_player_id
         super().__init__(f"No pending invite for player '{invitee_player_id}' in room '{code}'")
+
+
+class ThemeNotFoundError(DomainError):
+    def __init__(self, theme_id: str):
+        self.theme_id = theme_id
+        super().__init__(f"Theme '{theme_id}' does not exist")

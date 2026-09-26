@@ -8,6 +8,7 @@ from botocore.exceptions import ClientError
 
 from app.exceptions import CannotFriendSelfError, FriendCodeNotFoundError, FriendNotFoundError
 from app.models.player import Friend
+from app.models.theme import DEFAULT_THEME_ID
 from app.utils.room_codes import generate_room_code
 
 CODE_GENERATION_ATTEMPTS = 5
@@ -174,6 +175,32 @@ class PlayersRepository:
         if environment == "production":
             return self._apns_production_arn
         raise ValueError(f"Unknown push environment '{environment}'")
+
+    # --- cosmetics ------------------------------------------------------
+
+    def get_equipped_theme(self, player_id: str) -> str:
+        """Which peg/board theme this player currently has equipped -
+        defaults to Classic for a player who has never changed it, so there's
+        no need to seed every new profile with a row up front.
+        """
+        item = self._table.get_item(Key={"PK": f"PROFILE#{player_id}", "SK": "EQUIPPED_THEME"}).get(
+            "Item"
+        )
+        return str(item["theme_id"]) if item is not None else DEFAULT_THEME_ID
+
+    def set_equipped_theme(self, player_id: str, theme_id: str) -> None:
+        # Unconditional, same as add_friend's own writes - this call's whole
+        # point is to overwrite whatever was equipped before. Catalog
+        # membership is validated by the caller (see handlers/themes.py),
+        # not here - this repository just persists whatever it's handed.
+        self._table.put_item(
+            Item={
+                "PK": f"PROFILE#{player_id}",
+                "SK": "EQUIPPED_THEME",
+                "theme_id": theme_id,
+                "updated_at": _now_iso(),
+            }
+        )
 
     # --- friends ------------------------------------------------------
 

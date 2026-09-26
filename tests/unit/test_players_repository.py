@@ -210,3 +210,19 @@ def test_remove_friend_is_mutual(players_repository):
 
 def test_remove_friend_already_gone_is_a_no_op(players_repository):
     players_repository.remove_friend("bob", "nobody")  # should not raise
+
+
+def test_get_equipped_theme_defaults_to_classic(players_repository):
+    assert players_repository.get_equipped_theme("alice") == "classic"
+
+
+def test_set_equipped_theme_is_reflected_by_get(players_repository):
+    players_repository.set_equipped_theme("alice", "safari")
+
+    assert players_repository.get_equipped_theme("alice") == "safari"
+
+
+def test_set_equipped_theme_only_affects_that_player(players_repository):
+    players_repository.set_equipped_theme("alice", "cosmic")
+
+    assert players_repository.get_equipped_theme("bob") == "classic"

@@ -27,9 +27,11 @@ from app.exceptions import (
     RoomFullError,
     RoomNotFoundError,
     RoomNotReadyError,
+    ThemeNotFoundError,
 )
 from app.handlers.players import router as players_router
 from app.handlers.rooms import router as rooms_router
+from app.handlers.themes import router as themes_router
 
 logger = Logger()
 tracer = Tracer()
@@ -37,6 +39,7 @@ tracer = Tracer()
 app = APIGatewayHttpResolver()
 app.include_router(rooms_router)
 app.include_router(players_router)
+app.include_router(themes_router)
 
 
 @app.get("/health")
@@ -59,10 +62,22 @@ def _error_response(status_code: int, ex: Exception) -> Response:
 
 
 @app.exception_handler(
-    [RoomNotFoundError, FriendNotFoundError, FriendCodeNotFoundError, InviteNotFoundError]
+    [
+        RoomNotFoundError,
+        FriendNotFoundError,
+        FriendCodeNotFoundError,
+        InviteNotFoundError,
+        ThemeNotFoundError,
+    ]
 )
 def handle_room_not_found(
-    ex: RoomNotFoundError | FriendNotFoundError | FriendCodeNotFoundError | InviteNotFoundError,
+    ex: (
+        RoomNotFoundError
+        | FriendNotFoundError
+        | FriendCodeNotFoundError
+        | InviteNotFoundError
+        | ThemeNotFoundError
+    ),
 ) -> Response:
     return _error_response(404, ex)
 
