@@ -28,10 +28,12 @@ from app.exceptions import (
     RoomNotFoundError,
     RoomNotReadyError,
     ThemeNotFoundError,
+    WinEffectNotFoundError,
 )
 from app.handlers.players import router as players_router
 from app.handlers.rooms import router as rooms_router
 from app.handlers.themes import router as themes_router
+from app.handlers.win_effects import router as win_effects_router
 
 logger = Logger()
 tracer = Tracer()
@@ -40,6 +42,7 @@ app = APIGatewayHttpResolver()
 app.include_router(rooms_router)
 app.include_router(players_router)
 app.include_router(themes_router)
+app.include_router(win_effects_router)
 
 
 @app.get("/health")
@@ -68,6 +71,7 @@ def _error_response(status_code: int, ex: Exception) -> Response:
         FriendCodeNotFoundError,
         InviteNotFoundError,
         ThemeNotFoundError,
+        WinEffectNotFoundError,
     ]
 )
 def handle_room_not_found(
@@ -77,6 +81,7 @@ def handle_room_not_found(
         | FriendCodeNotFoundError
         | InviteNotFoundError
         | ThemeNotFoundError
+        | WinEffectNotFoundError
     ),
 ) -> Response:
     return _error_response(404, ex)

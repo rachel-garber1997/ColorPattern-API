@@ -226,3 +226,19 @@ def test_set_equipped_theme_only_affects_that_player(players_repository):
     players_repository.set_equipped_theme("alice", "cosmic")
 
     assert players_repository.get_equipped_theme("bob") == "classic"
+
+
+def test_get_equipped_win_effect_defaults_to_confetti(players_repository):
+    assert players_repository.get_equipped_win_effect("alice") == "confetti"
+
+
+def test_set_equipped_win_effect_is_reflected_by_get(players_repository):
+    players_repository.set_equipped_win_effect("alice", "fireworks")
+
+    assert players_repository.get_equipped_win_effect("alice") == "fireworks"
+
+
+def test_set_equipped_win_effect_only_affects_that_player(players_repository):
+    players_repository.set_equipped_win_effect("alice", "streamers")
+
+    assert players_repository.get_equipped_win_effect("bob") == "confetti"

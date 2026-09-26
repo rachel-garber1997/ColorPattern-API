@@ -130,3 +130,9 @@ class ThemeNotFoundError(DomainError):
     def __init__(self, theme_id: str):
         self.theme_id = theme_id
         super().__init__(f"Theme '{theme_id}' does not exist")
+
+
+class WinEffectNotFoundError(DomainError):
+    def __init__(self, effect_id: str):
+        self.effect_id = effect_id
+        super().__init__(f"Win effect '{effect_id}' does not exist")

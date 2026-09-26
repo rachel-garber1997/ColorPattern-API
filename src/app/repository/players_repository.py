@@ -9,6 +9,7 @@ from botocore.exceptions import ClientError
 from app.exceptions import CannotFriendSelfError, FriendCodeNotFoundError, FriendNotFoundError
 from app.models.player import Friend
 from app.models.theme import DEFAULT_THEME_ID
+from app.models.win_effect import DEFAULT_WIN_EFFECT_ID
 from app.utils.room_codes import generate_room_code
 
 CODE_GENERATION_ATTEMPTS = 5
@@ -198,6 +199,26 @@ class PlayersRepository:
                 "PK": f"PROFILE#{player_id}",
                 "SK": "EQUIPPED_THEME",
                 "theme_id": theme_id,
+                "updated_at": _now_iso(),
+            }
+        )
+
+    def get_equipped_win_effect(self, player_id: str) -> str:
+        """Which win effect this player currently has equipped - defaults to
+        Confetti for a player who has never changed it, same reasoning as
+        get_equipped_theme above.
+        """
+        item = self._table.get_item(
+            Key={"PK": f"PROFILE#{player_id}", "SK": "EQUIPPED_WIN_EFFECT"}
+        ).get("Item")
+        return str(item["effect_id"]) if item is not None else DEFAULT_WIN_EFFECT_ID
+
+    def set_equipped_win_effect(self, player_id: str, effect_id: str) -> None:
+        self._table.put_item(
+            Item={
+                "PK": f"PROFILE#{player_id}",
+                "SK": "EQUIPPED_WIN_EFFECT",
+                "effect_id": effect_id,
                 "updated_at": _now_iso(),
             }
         )
