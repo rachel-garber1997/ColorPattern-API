@@ -242,3 +242,19 @@ def test_set_equipped_win_effect_only_affects_that_player(players_repository):
     players_repository.set_equipped_win_effect("alice", "streamers")
 
     assert players_repository.get_equipped_win_effect("bob") == "confetti"
+
+
+def test_get_equipped_flourish_defaults_to_none(players_repository):
+    assert players_repository.get_equipped_flourish("alice") == "none"
+
+
+def test_set_equipped_flourish_is_reflected_by_get(players_repository):
+    players_repository.set_equipped_flourish("alice", "crown")
+
+    assert players_repository.get_equipped_flourish("alice") == "crown"
+
+
+def test_set_equipped_flourish_only_affects_that_player(players_repository):
+    players_repository.set_equipped_flourish("alice", "star")
+
+    assert players_repository.get_equipped_flourish("bob") == "none"

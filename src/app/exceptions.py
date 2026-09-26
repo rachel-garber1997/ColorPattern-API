@@ -136,3 +136,9 @@ class WinEffectNotFoundError(DomainError):
     def __init__(self, effect_id: str):
         self.effect_id = effect_id
         super().__init__(f"Win effect '{effect_id}' does not exist")
+
+
+class ProfileFlourishNotFoundError(DomainError):
+    def __init__(self, flourish_id: str):
+        self.flourish_id = flourish_id
+        super().__init__(f"Profile flourish '{flourish_id}' does not exist")
