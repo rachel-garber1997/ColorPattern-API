@@ -32,7 +32,9 @@ def test_set_equipped_flourish(players_repository, lambda_context, monkeypatch):
         make_event("PUT", "/players/alice/equipped-flourish", body={"flourish_id": "crown"}),
         lambda_context,
     )
-    get_response = app.resolve(make_event("GET", "/players/alice/equipped-flourish"), lambda_context)
+    get_response = app.resolve(
+        make_event("GET", "/players/alice/equipped-flourish"), lambda_context
+    )
 
     assert put_response["statusCode"] == 200
     assert json.loads(get_response["body"])["flourish_id"] == "crown"
@@ -51,7 +53,9 @@ def test_set_equipped_flourish_rejects_unknown_flourish_id(
     assert response["statusCode"] == 404
 
 
-def test_get_equipped_flourish_has_no_ownership_check(players_repository, lambda_context, monkeypatch):
+def test_get_equipped_flourish_has_no_ownership_check(
+    players_repository, lambda_context, monkeypatch
+):
     # A flourish is meant to be visible to other players - reading someone
     # else's equipped flourish by player_id must work, not be blocked.
     monkeypatch.setattr(profile_flourishes_module, "repository", players_repository)

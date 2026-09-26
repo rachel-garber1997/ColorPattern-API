@@ -43,7 +43,9 @@ WIN_EFFECT_CATALOG: list[WinEffect] = [
     ),
 ]
 
-WIN_EFFECTS_BY_ID: dict[str, WinEffect] = {effect.effect_id: effect for effect in WIN_EFFECT_CATALOG}
+WIN_EFFECTS_BY_ID: dict[str, WinEffect] = {
+    effect.effect_id: effect for effect in WIN_EFFECT_CATALOG
+}
 
 
 class EquipWinEffect(BaseModel):

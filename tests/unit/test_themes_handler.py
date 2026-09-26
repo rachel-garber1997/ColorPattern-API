@@ -56,7 +56,9 @@ def test_set_equipped_theme(players_repository, lambda_context, monkeypatch):
     assert json.loads(get_response["body"])["theme_id"] == "cosmic"
 
 
-def test_set_equipped_theme_rejects_unknown_theme_id(players_repository, lambda_context, monkeypatch):
+def test_set_equipped_theme_rejects_unknown_theme_id(
+    players_repository, lambda_context, monkeypatch
+):
     monkeypatch.setattr(themes_module, "repository", players_repository)
 
     response = app.resolve(
