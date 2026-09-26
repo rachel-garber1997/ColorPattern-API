@@ -7,7 +7,7 @@ A Mastermind-style multiplayer guessing game. No accounts, no login - players jo
   fully async), ranked by fewest guesses to solve.
 - **coop** - one hidden answer, one shared sequence of guesses, players take turns.
 
-Rooms are short-lived (5-day TTL) - nothing here is meant to be a permanent record. If a room
+Rooms are short-lived (7-day TTL) - nothing here is meant to be a permanent record. If a room
 expires before everyone finishes, it just disappears; no historical data is kept.
 
 ## Stack
@@ -163,7 +163,7 @@ first by every other player polling, the second only by that same player's own r
 new fact being recorded, so `PUT /rooms/{code}/players/{playerId}/ready` and `.../hidden` genuinely
 update them in place
 via `UpdateItem` rather than forcing an append-only shape onto something that isn't. Every item
-carries a `ttl` (5 days from room creation) so abandoned/finished rooms clean themselves up
+carries a `ttl` (7 days from room creation) so abandoned/finished rooms clean themselves up
 automatically.
 
 **One deliberate gap:** joining checks "how many `PLAYER#` rows exist, reject if already 4" rather
@@ -249,7 +249,7 @@ finish" the way competitive's does, so the same fix doesn't directly carry over)
 joined (via a sparse GSI on the player-membership rows), most recently joined first, each with
 just enough to sort it into a "waiting to start / in progress / done" list (`started`,
 `is_complete`, `players_count`) without pulling its full guess history. Rooms that have since
-closed or expired (5-day TTL) are silently skipped rather than erroring the whole list, and so are
+closed or expired (7-day TTL) are silently skipped rather than erroring the whole list, and so are
 any this player has hidden (see below).
 
 **Hiding:** a player who's finished but is still waiting on others (or who just wants to declutter
@@ -268,7 +268,7 @@ player hides a room, the repository checks whether every player who ever joined 
 results, everything - the same full-partition teardown `close_room` does. A solo room (just its
 creator, no one else ever joined) is deleted the moment its creator hides it; a multi-player room
 waits until the last remaining player hides their own reference to it. This means a room only
-sticks around waiting on its 5-day TTL when at least one player still has a live (non-hidden)
+sticks around waiting on its 7-day TTL when at least one player still has a live (non-hidden)
 reference to it - once nothing can reach it any more, there's no reason to wait.
 
 ## API

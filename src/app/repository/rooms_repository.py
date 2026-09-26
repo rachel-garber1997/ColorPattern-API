@@ -35,7 +35,7 @@ from app.models.room import (
 from app.utils.room_codes import generate_room_code
 from app.utils.scoring import score_guess
 
-TTL_SECONDS = 5 * 24 * 60 * 60  # rooms are short-lived; nothing here needs to outlive a round
+TTL_SECONDS = 7 * 24 * 60 * 60  # rooms are short-lived; nothing here needs to outlive a round
 MAX_PLAYERS = 4
 SEED_GUESS_COUNT = 4
 CODE_GENERATION_ATTEMPTS = 5
