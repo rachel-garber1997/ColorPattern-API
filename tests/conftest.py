@@ -14,6 +14,7 @@ import boto3  # noqa: E402
 import pytest  # noqa: E402
 from moto import mock_aws  # noqa: E402
 
+from app.repository.feedback_repository import FeedbackRepository  # noqa: E402
 from app.repository.players_repository import PlayersRepository  # noqa: E402
 from app.repository.rooms_repository import RoomsRepository  # noqa: E402
 
@@ -94,6 +95,13 @@ def apns_production_arn(sns_client) -> str:
         Attributes={"PlatformCredential": "fake-key", "PlatformPrincipal": "fake-key-id"},
     )
     return app["PlatformApplicationArn"]
+
+
+@pytest.fixture
+def feedback_repository(dynamodb_resource) -> FeedbackRepository:
+    return FeedbackRepository(
+        table_name=os.environ["TABLE_NAME"], dynamodb_resource=dynamodb_resource
+    )
 
 
 @pytest.fixture
