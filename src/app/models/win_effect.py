@@ -52,3 +52,16 @@ class EquipWinEffect(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     effect_id: str = Field(..., min_length=1, max_length=64)
+
+
+class WinEffectCatalog(BaseModel):
+    """GET /win-effects"""
+
+    win_effects: list[WinEffect]
+
+
+class EquippedWinEffect(BaseModel):
+    """GET and PUT /players/{player_id}/equipped-win-effect - always a real
+    effect_id, falling back to DEFAULT_WIN_EFFECT_ID."""
+
+    effect_id: str

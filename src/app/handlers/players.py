@@ -9,7 +9,7 @@ from aws_lambda_powertools.event_handler.api_gateway import Router
 from aws_lambda_powertools.event_handler.exceptions import BadRequestError
 from pydantic import ValidationError
 
-from app.models.player import AddFriend, RegisterDeviceToken, RenameFriend
+from app.models.player import AddFriend, FriendCode, FriendList, RegisterDeviceToken, RenameFriend
 from app.repository.players_repository import PlayersRepository
 
 logger = Logger()
@@ -49,13 +49,13 @@ def register_device_token(player_id: str):
 @router.post("/players/<player_id>/friend-code")
 def get_friend_code(player_id: str):
     code = repository.get_or_create_friend_code(player_id)
-    return {"friend_code": code}
+    return FriendCode(friend_code=code).model_dump()
 
 
 @router.post("/players/<player_id>/friend-code/regenerate")
 def regenerate_friend_code(player_id: str):
     code = repository.regenerate_friend_code(player_id)
-    return {"friend_code": code}
+    return FriendCode(friend_code=code).model_dump()
 
 
 @router.post("/players/<player_id>/friends")
@@ -76,7 +76,7 @@ def add_friend(player_id: str):
 @router.get("/players/<player_id>/friends")
 def list_friends(player_id: str):
     friends = repository.list_friends(player_id)
-    return {"friends": [f.model_dump() for f in friends]}
+    return FriendList(friends=friends).model_dump()
 
 
 @router.put("/players/<player_id>/friends/<friend_player_id>")

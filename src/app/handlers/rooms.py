@@ -13,9 +13,11 @@ from app.models.room import (
     GuessSubmit,
     InviteAccept,
     InviteCreate,
+    InviteList,
     PlayerJoin,
     RoomClose,
     RoomCreate,
+    RoomList,
     RoomStart,
     SetHidden,
     SetReady,
@@ -166,7 +168,7 @@ def close_room(code: str):
 @router.get("/players/<player_id>/rooms")
 def list_rooms_for_player(player_id: str):
     summaries = repository.list_rooms_for_player(player_id)
-    return {"rooms": [s.model_dump() for s in summaries]}
+    return RoomList(rooms=summaries).model_dump()
 
 
 @router.post("/rooms/<code>/guesses")
@@ -206,7 +208,7 @@ def create_invite(code: str):
 @router.get("/players/<player_id>/invites")
 def list_invites(player_id: str):
     invites = repository.list_invites_for_player(player_id)
-    return {"invites": [i.model_dump() for i in invites]}
+    return InviteList(invites=invites).model_dump()
 
 
 @router.post("/rooms/<code>/invites/<invitee_player_id>/accept")

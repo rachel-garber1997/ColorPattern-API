@@ -1,4 +1,4 @@
-.PHONY: install test lint format build local local-db local-db-init local-db-down deploy deploy-guided deploy-prod invoke clean
+.PHONY: install test lint format openapi build local local-db local-db-init local-db-down deploy deploy-guided deploy-prod invoke clean
 
 # Scoped to this directory specifically (not `git rev-parse HEAD` /
 # `git describe --dirty`, which are repo-global): keeps this version string
@@ -34,6 +34,10 @@ lint:
 
 format:
 	.venv/bin/ruff format src tests
+
+# Regenerates openapi.json from src/app/openapi_spec.py - commit the result.
+openapi:
+	.venv/bin/python scripts/generate_openapi.py
 
 build:
 	sam build --use-container

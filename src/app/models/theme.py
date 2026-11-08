@@ -136,3 +136,16 @@ class EquipTheme(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     theme_id: str = Field(..., min_length=1, max_length=64)
+
+
+class ThemeCatalog(BaseModel):
+    """GET /themes"""
+
+    themes: list[Theme]
+
+
+class EquippedTheme(BaseModel):
+    """GET and PUT /players/{player_id}/equipped-theme - always a real
+    theme_id, falling back to DEFAULT_THEME_ID for a player who never chose."""
+
+    theme_id: str

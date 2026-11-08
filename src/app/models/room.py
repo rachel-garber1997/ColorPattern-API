@@ -225,3 +225,15 @@ class RoomState(BaseModel):
     next_player_id: str | None = None  # co-op only, while not yet complete
     answer: list[int] | None = None  # dev-only, X-Debug-Answer - see Room.answer
     invites: list[Invite] = Field(default_factory=list)  # pending, this room's own view
+
+
+class RoomList(BaseModel):
+    """GET /players/{player_id}/rooms"""
+
+    rooms: list[RoomSummary]
+
+
+class InviteList(BaseModel):
+    """GET /players/{player_id}/invites"""
+
+    invites: list[Invite]

@@ -1,0 +1,36 @@
+meta {
+  name: Register Device Token
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/players/{{playersPlayerId}}/device-token
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "device_token": "0000000000000000000000000000000000000000000000000000000000000000",
+    "environment": "sandbox"
+  }
+}
+
+script:pre-request {
+  // A throwaway player just for this folder - these endpoints aren't tied to
+  // any room or friendship, so any id works.
+  if (!bru.getVar("playersPlayerId")) {
+    bru.setVar("playersPlayerId", "player-" + Math.random().toString(36).slice(2, 10));
+  }
+}
+
+docs {
+  Uses a fake all-zeros token. Against a deployed stage this still creates
+  a real (but undeliverable) SNS platform endpoint for the throwaway player -
+  harmless, but don't run it in a loop against prod.
+}

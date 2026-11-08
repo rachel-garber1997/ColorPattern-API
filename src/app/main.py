@@ -37,6 +37,7 @@ from app.handlers.profile_flourishes import router as profile_flourishes_router
 from app.handlers.rooms import router as rooms_router
 from app.handlers.themes import router as themes_router
 from app.handlers.win_effects import router as win_effects_router
+from app.models.health import HealthStatus
 
 logger = Logger()
 tracer = Tracer()
@@ -54,11 +55,11 @@ app.include_router(feedback_router)
 def health():
     # Unauthenticated by design (see template.yaml's HealthApi event) - health
     # checks and "what's actually deployed" checks shouldn't need credentials.
-    return {
-        "status": "ok",
-        "version": os.environ.get("APP_VERSION", "dev"),
-        "stage": os.environ.get("STAGE", "dev"),
-    }
+    return HealthStatus(
+        status="ok",
+        version=os.environ.get("APP_VERSION", "dev"),
+        stage=os.environ.get("STAGE", "dev"),
+    ).model_dump()
 
 
 def _error_response(status_code: int, ex: Exception) -> Response:

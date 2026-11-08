@@ -52,3 +52,9 @@ class Friend(BaseModel):
     # honest to default it to.
     nickname: str | None = None
     added_at: str
+
+
+class FriendList(BaseModel):
+    """GET /players/{player_id}/friends"""
+
+    friends: list[Friend]

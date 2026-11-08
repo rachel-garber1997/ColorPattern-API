@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from app.exceptions import ThemeNotFoundError
 from app.handlers.players import repository
-from app.models.theme import THEME_CATALOG, THEMES_BY_ID, EquipTheme
+from app.models.theme import THEME_CATALOG, THEMES_BY_ID, EquippedTheme, EquipTheme, ThemeCatalog
 
 logger = Logger()
 router = Router()
@@ -21,12 +21,12 @@ def list_themes():
     and no change to GameColor's own color-to-index mapping, which every
     theme reskins but never touches.
     """
-    return {"themes": [theme.model_dump() for theme in THEME_CATALOG]}
+    return ThemeCatalog(themes=THEME_CATALOG).model_dump()
 
 
 @router.get("/players/<player_id>/equipped-theme")
 def get_equipped_theme(player_id: str):
-    return {"theme_id": repository.get_equipped_theme(player_id)}
+    return EquippedTheme(theme_id=repository.get_equipped_theme(player_id)).model_dump()
 
 
 @router.put("/players/<player_id>/equipped-theme")
@@ -40,4 +40,4 @@ def set_equipped_theme(player_id: str):
         raise ThemeNotFoundError(payload.theme_id)
 
     repository.set_equipped_theme(player_id, payload.theme_id)
-    return {"theme_id": payload.theme_id}
+    return EquippedTheme(theme_id=payload.theme_id).model_dump()

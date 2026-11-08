@@ -1,0 +1,29 @@
+meta {
+  name: Equip Flourish
+  type: http
+  seq: 9
+}
+
+put {
+  url: {{baseUrl}}/players/{{cosmeticsPlayerId}}/equipped-flourish
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "flourish_id": "none"
+  }
+}
+
+script:pre-request {
+  // A throwaway player just for this folder - cosmetics aren't tied to any
+  // room or friendship, so any id works.
+  if (!bru.getVar("cosmeticsPlayerId")) {
+    bru.setVar("cosmeticsPlayerId", "cosmetics-" + Math.random().toString(36).slice(2, 10));
+  }
+}

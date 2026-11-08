@@ -1,0 +1,19 @@
+meta {
+  name: Get Equipped Theme
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/players/{{cosmeticsPlayerId}}/equipped-theme
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  // A throwaway player just for this folder - cosmetics aren't tied to any
+  // room or friendship, so any id works.
+  if (!bru.getVar("cosmeticsPlayerId")) {
+    bru.setVar("cosmeticsPlayerId", "cosmetics-" + Math.random().toString(36).slice(2, 10));
+  }
+}

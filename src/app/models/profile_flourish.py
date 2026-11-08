@@ -71,3 +71,16 @@ class EquipProfileFlourish(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     flourish_id: str = Field(..., min_length=1, max_length=64)
+
+
+class ProfileFlourishCatalog(BaseModel):
+    """GET /profile-flourishes"""
+
+    profile_flourishes: list[ProfileFlourish]
+
+
+class EquippedProfileFlourish(BaseModel):
+    """GET and PUT /players/{player_id}/equipped-flourish - always a real
+    flourish_id, falling back to DEFAULT_FLOURISH_ID."""
+
+    flourish_id: str

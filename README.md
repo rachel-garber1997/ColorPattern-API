@@ -26,27 +26,48 @@ expires before everyone finishes, it just disappears; no historical data is kept
 ```
 template.yaml           SAM/CloudFormation template
 samconfig.toml          Saved SAM CLI deploy parameters (dev + prod stacks)
+openapi.json            Generated OpenAPI 3.1 spec - run `make openapi`, don't hand-edit
 iam/                     The color-pattern-cli IAM policy (see "AWS setup")
 bruno/                   Bruno collection for manual API testing (dev + prod environments)
+scripts/
+  create_local_table.py  Creates the DynamoDB Local table for `make local`
+  generate_openapi.py    Writes openapi.json from src/app/openapi_spec.py
 src/
   requirements.txt      Runtime dependencies bundled into the Lambda package
   app/
-    main.py             API Lambda entrypoint: wires the router, logging, tracing,
-                         global exception handling
+    main.py             API Lambda entrypoint: wires the routers, logging, tracing,
+                         global exception handling (domain errors -> 400/403/404/409)
     authorizer.py        Auth Lambda entrypoint: checks x-api-key against ApiKeyValue
+    notifications.py     DynamoDB Streams Lambda: sends "it's your turn" pushes for co-op
     exceptions.py        Domain-level exceptions (RoomNotFoundError, NotYourTurnError, etc.)
+    openapi_spec.py      Every route with its request/response model - source of openapi.json
     handlers/
-      rooms.py            Route handlers for /rooms
-    models/
-      room.py             Pydantic request/response models
+      rooms.py            /rooms, room membership, guesses, invites, a player's room list
+      players.py          Friend codes, friends, push device tokens
+      themes.py           Peg theme catalog + equipped theme
+      win_effects.py      Win effect catalog + equipped win effect
+      profile_flourishes.py  Profile flourish catalog + equipped flourish
+      feedback.py         Bug reports / feature requests
+    models/              Pydantic request AND response models - every endpoint has both
+      room.py             Rooms, players, guesses, invites, room/invite lists
+      player.py           Friend codes, friends, device tokens
+      theme.py            Theme catalog (THEME_CATALOG) + equip models
+      win_effect.py       Win effect catalog + equip models
+      profile_flourish.py Profile flourish catalog + equip models
+      feedback.py         Feedback submission
+      health.py           GET /health
     repository/
-      rooms_repository.py  All DynamoDB access - room creation, joining, guessing
+      rooms_repository.py    All room DynamoDB access - creation, joining, guessing, invites
+      players_repository.py  Friends, friend codes, device tokens, equipped cosmetics
+      feedback_repository.py Feedback submissions
     utils/
       scoring.py           Pure function: scores a guess against the answer
       room_codes.py         Random 6-character room code generator
+      pagination.py         Opaque pagination-token helpers for DynamoDB queries
 tests/
   conftest.py             Shared fixtures (moto-backed DynamoDB table)
-  unit/                   Scoring, repository, handler, and authorizer tests
+  unit/                   Handler, repository, scoring, authorizer, notification and
+                          OpenAPI-spec tests
 events/                   Sample events for `sam local invoke`
 ```
 
@@ -96,7 +117,7 @@ curl -s -X POST http://127.0.0.1:3000/rooms/<code>/players \
 curl -s http://127.0.0.1:3000/rooms/<code> -H "x-api-key: local-dev-key"
 ```
 
-Or use the [Bruno collection](bruno/) — it has requests for the full create/join/guess flow.
+Or use the [Bruno collection](bruno/) — it has requests for every endpoint, including the full create/join/guess flow.
 
 **Note:** `sam local start-api` doesn't invoke Lambda authorizers at all — it's a known SAM CLI
 limitation, not a bug here. Locally, `x-api-key` is accepted but not actually checked; the header
@@ -405,6 +426,33 @@ reference to it - once nothing can reach it any more, there's no reason to wait.
 | POST   | `/rooms/{code}/invites/{inviteePlayerId}/accept` | Yes | Accept an invite (`display_name`) - joins the room via the same rules `POST /rooms/{code}/players` uses, then clears the invite; `404` if no such invite |
 | POST   | `/rooms/{code}/invites/{inviteePlayerId}/decline` | Yes | Decline an invite (no body) - `204`, clears it without joining; `404` if no such invite |
 | POST   | `/players/{playerId}/device-token` | Yes | Register (or refresh) this device's push token (`device_token`, `environment`: `sandbox` or `production`) - `201`, idempotent for an unchanged token |
+| GET    | `/themes` | Yes | The peg theme catalog (`themes`) - static, changes with a backend deploy alone |
+| GET    | `/players/{playerId}/equipped-theme` | Yes | This player's equipped `theme_id` - the default theme if they never chose one |
+| PUT    | `/players/{playerId}/equipped-theme` | Yes | Equip a theme (`theme_id`) - echoes it back; `404` for an id not in the catalog |
+| GET    | `/win-effects` | Yes | The win effect catalog (`win_effects`) |
+| GET    | `/players/{playerId}/equipped-win-effect` | Yes | This player's equipped `effect_id` - the default effect if they never chose one |
+| PUT    | `/players/{playerId}/equipped-win-effect` | Yes | Equip a win effect (`effect_id`) - echoes it back; `404` for an id not in the catalog |
+| GET    | `/profile-flourishes` | Yes | The profile flourish catalog (`profile_flourishes`) |
+| GET    | `/players/{playerId}/equipped-flourish` | Yes | Any player's equipped `flourish_id` (meant to be seen by others) - `none` if they never chose one |
+| PUT    | `/players/{playerId}/equipped-flourish` | Yes | Equip a profile flourish (`flourish_id`) - echoes it back; `404` for an id not in the catalog |
+| POST   | `/players/{playerId}/feedback` | Yes | Send a bug report or feature request (`category`: `bug` or `feature_request`, `message` up to 2000 chars) - `201` |
+
+### OpenAPI spec
+
+[`openapi.json`](openapi.json) is the full machine-readable contract: every route, its
+request and response schema (generated from the Pydantic models), status codes, and the
+`x-api-key` header. Import it into Swagger Editor, Postman, or Bruno, or diff it in a
+PR to see exactly what changed for clients.
+
+It's generated, not hand-written:
+
+```bash
+make openapi   # rewrites openapi.json from src/app/openapi_spec.py
+```
+
+`make test` fails if a handler route is missing from `src/app/openapi_spec.py`, or if
+the committed `openapi.json` is stale - so after changing a route or model, run
+`make openapi` and commit the result.
 
 ```bash
 curl "$API_URL/health"
@@ -520,19 +568,20 @@ for how this differs when running under `sam local`.
 
 ## Extending with a new resource
 
-1. Add a Pydantic model in `src/app/models/`.
+1. Add Pydantic models in `src/app/models/` - one for each request body and one for
+   each response (including list wrappers like `{"things": [...]}`).
 2. Add a repository in `src/app/repository/` (copy `rooms_repository.py` as a starting point).
 3. Add a `Router` in `src/app/handlers/` with your routes.
 4. Register it in `src/app/main.py` via `app.include_router(...)`.
 5. Add a DynamoDB table (or GSI) for it in `template.yaml`, and grant the function
    a `DynamoDBCrudPolicy` for it.
 6. Add tests under `tests/unit/`, following the existing `rooms` tests as a template.
+7. Add each route to `ROUTES` in `src/app/openapi_spec.py`, run `make openapi`, and
+   commit the updated `openapi.json`.
+8. Add requests for it to the Bruno collection.
 
 ## Notes / possible follow-ups
 
-- **"List my games"**: `GSI1` (playerId → rooms joined) is already populated on every `PLAYER#`
-  item but has no endpoint yet - a `GET /players/{playerId}/rooms`-style route would just be a
-  `Query` on that index.
 - **Abandoned rooms**: if a competitive room never fills or a player never finishes, the room just
   expires via TTL - there's no "declare a winner from partial results" logic, by design.
 - `boto3` isn't pinned in `src/requirements.txt` because the Lambda Python runtime already
