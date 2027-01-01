@@ -1,0 +1,24 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "GitHubActionsDeployEnvironments",
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::448592647965:oidc-provider/token.actions.githubusercontent.com"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+        },
+        "StringLike": {
+          "token.actions.githubusercontent.com:sub": [
+            "repo:rachel-garber1997/ColorPattern-API:environment:dev",
+            "repo:rachel-garber1997/ColorPattern-API:environment:prod"
+          ]
+        }
+      }
+    }
+  ]
+}

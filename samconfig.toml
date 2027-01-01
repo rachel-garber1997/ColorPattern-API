@@ -43,3 +43,24 @@ image_repositories = []
 
 [prod.build.parameters]
 profile = "color-pattern"
+
+# CI (GitHub Actions, see .github/workflows/deploy.yml). Same stacks as above
+# but with no `profile`: CI gets credentials from the OIDC role via
+# environment variables, and an explicit profile would make SAM ignore them.
+# No confirm_changeset either - approval for prod is the `prod` GitHub
+# environment's required reviewer instead.
+[ci-dev.deploy.parameters]
+stack_name = "color-pattern-api"
+s3_bucket = "color-pattern-api-sam-artifacts-448592647965-us-east-1"
+s3_prefix = "color-pattern-api"
+region = "us-east-1"
+capabilities = "CAPABILITY_IAM"
+image_repositories = []
+
+[ci-prod.deploy.parameters]
+stack_name = "color-pattern-api-prod"
+s3_bucket = "color-pattern-api-sam-artifacts-448592647965-us-east-1"
+s3_prefix = "color-pattern-api-prod"
+region = "us-east-1"
+capabilities = "CAPABILITY_IAM"
+image_repositories = []

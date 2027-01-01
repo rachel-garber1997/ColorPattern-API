@@ -1,0 +1,77 @@
+name: CI
+
+# PRs: lint + tests only (no AWS access).
+# Push to main: lint + tests, deploy the dev stack, then tag the commit
+#   build-<run number> - so every build- tag is a commit that passed tests
+#   and deployed to dev.
+# Manual "Run workflow" with a build- tag picked under "Use workflow from":
+#   lint + tests, then deploy that exact commit to the prod stack once a
+#   required reviewer approves the `prod` environment.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements-dev.txt
+            src/requirements.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check src tests
+      # Also fails if openapi.json is stale (tests/unit/test_openapi_spec.py).
+      - run: pytest --cov=src/app --cov-report=term-missing
+
+  deploy-dev:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      stage: dev
+    secrets: inherit
+    permissions:
+      contents: read
+      id-token: write
+
+  # Tags are pushed with GITHUB_TOKEN, which by design doesn't trigger
+  # further workflow runs, so this can't loop. Skips if the tag already
+  # exists (re-running a successful run keeps the same run number).
+  tag:
+    needs: deploy-dev
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: build-${{ github.run_number }}
+    steps:
+      - run: |
+          if gh api "repos/${{ github.repository }}/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "$TAG already exists, skipping"
+          else
+            gh api "repos/${{ github.repository }}/git/refs" \
+              -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+            echo "Tagged $GITHUB_SHA as $TAG"
+          fi
+
+  deploy-prod:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/build-')
+    uses: ./.github/workflows/deploy.yml
+    with:
+      stage: prod
+    secrets: inherit
+    permissions:
+      contents: read
+      id-token: write

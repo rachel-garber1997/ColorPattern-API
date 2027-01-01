@@ -161,6 +161,75 @@ aws cloudformation describe-stacks --profile color-pattern \
   --stack-name color-pattern-api --query "Stacks[0].Outputs"
 ```
 
+## CI/CD (GitHub Actions)
+
+`.github/workflows/ci.yml` runs on every pull request and push:
+
+| Trigger | What runs |
+|---|---|
+| Pull request | `ruff check` + `pytest` (no AWS access) |
+| Push to `main` | Tests, deploy the **dev** stack, then tag the commit `build-<run number>` |
+| Actions → CI → "Run workflow", picking a `build-*` tag under "Use workflow from" | Tests, then deploy that tag's commit to the **prod** stack after a reviewer approves |
+
+Every `build-*` tag is a commit that passed tests and deployed to dev, so promoting to prod means
+picking one - not necessarily the latest. Running the workflow from a branch deploys nothing.
+
+Deploys (`.github/workflows/deploy.yml`) run `sam build` / `sam deploy` with the `ci-dev` /
+`ci-prod` config-envs in `samconfig.toml`, which match the local ones minus `profile` and
+`confirm_changeset`. `make deploy` / `make deploy-prod` still work locally as before.
+
+### One-time setup
+
+**1. AWS: let GitHub assume a deploy role (OIDC, no stored AWS keys).** Run as an account admin,
+not the `color-pattern` profile (it can't create IAM providers or this role):
+
+```bash
+# Skip if the account already has this provider (e.g. from another project)
+aws iam create-open-id-connect-provider \
+  --url https://token.actions.githubusercontent.com \
+  --client-id-list sts.amazonaws.com
+
+aws iam create-role --role-name github-actions-color-pattern-deploy \
+  --assume-role-policy-document file://iam/github-actions-trust-policy.json
+
+aws iam put-role-policy --role-name github-actions-color-pattern-deploy \
+  --policy-name color-pattern-deploy \
+  --policy-document file://iam/color-pattern-cli-policy.json
+```
+
+The role reuses the CLI user's policy, so CI can do exactly what `make deploy` can. Its name
+deliberately does **not** start with `color-pattern-api`: that policy can modify roles matching
+`color-pattern-api*`, and the deploy role must not be able to edit its own trust policy. The trust
+policy only accepts jobs running in this repo's `dev` or `prod` GitHub environment.
+
+**2. GitHub: environments.** Settings → Environments:
+
+- `dev`: Deployment branches → "Selected branches" → `main`.
+- `prod`: Deployment branches and tags → "Selected branches and tags" → add a **tag** rule
+  `build-*`, plus **Required reviewers** → yourself. This replaces the interactive changeset
+  confirmation.
+
+**3. GitHub: secrets and variables.** Copy the **existing** values. A new API key would break
+every caller.
+
+| Where | Name | Value |
+|---|---|---|
+| Environment `dev` → secret | `API_KEY` | contents of `.api-key.dev` |
+| Environment `prod` → secret | `API_KEY` | contents of `.api-key.prod` |
+| Repository → variable | `AWS_DEPLOY_ROLE_ARN` | `arn:aws:iam::448592647965:role/github-actions-color-pattern-deploy` |
+| Repository → variable | `APNS_SANDBOX_PLATFORM_APPLICATION_ARN` | contents of `Certs/sandbox-platform-application-arn.txt` |
+| Repository → variable | `APNS_PRODUCTION_PLATFORM_APPLICATION_ARN` | contents of `Certs/production-platform-application-arn.txt` |
+
+With the `gh` CLI:
+
+```bash
+gh secret set API_KEY --env dev  < .api-key.dev
+gh secret set API_KEY --env prod < .api-key.prod
+gh variable set AWS_DEPLOY_ROLE_ARN --body arn:aws:iam::448592647965:role/github-actions-color-pattern-deploy
+gh variable set APNS_SANDBOX_PLATFORM_APPLICATION_ARN    < Certs/sandbox-platform-application-arn.txt
+gh variable set APNS_PRODUCTION_PLATFORM_APPLICATION_ARN < Certs/production-platform-application-arn.txt
+```
+
 ## Data model
 
 Single DynamoDB table, single-table design: one partition per room (`PK = ROOM#<code>`), item type

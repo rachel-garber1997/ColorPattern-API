@@ -1,0 +1,63 @@
+name: Deploy
+
+# Called by ci.yml. The job runs in the GitHub environment named after the
+# stage, which is what the IAM role's trust policy keys on
+# (iam/github-actions-trust-policy.json) and where that stage's API key
+# secret lives.
+on:
+  workflow_call:
+    inputs:
+      stage:
+        description: dev or prod
+        required: true
+        type: string
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.stage }}
+    concurrency:
+      group: deploy-${{ inputs.stage }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CONFIG_ENV: ci-${{ inputs.stage }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Build
+        run: sam build --use-container --config-env "$CONFIG_ENV"
+
+      # Calls sam directly rather than `make deploy`: the Makefile generates a
+      # new key when .api-key.<stage> is missing (it always is here) and
+      # echoes the key at the end.
+      - name: Deploy
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+          APNS_SANDBOX_ARN: ${{ vars.APNS_SANDBOX_PLATFORM_APPLICATION_ARN }}
+          APNS_PRODUCTION_ARN: ${{ vars.APNS_PRODUCTION_PLATFORM_APPLICATION_ARN }}
+        run: |
+          for v in API_KEY APNS_SANDBOX_ARN APNS_PRODUCTION_ARN; do
+            if [ -z "${!v}" ]; then echo "::error::$v is not set for the ${{ inputs.stage }} environment"; exit 1; fi
+          done
+          sam deploy \
+            --config-env "$CONFIG_ENV" \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides \
+              "Stage=${{ inputs.stage }}" \
+              "Version=${GITHUB_SHA::7}" \
+              "ApiKeyValue=${API_KEY}" \
+              "ApnsSandboxPlatformApplicationArn=${APNS_SANDBOX_ARN}" \
+              "ApnsProductionPlatformApplicationArn=${APNS_PRODUCTION_ARN}"
