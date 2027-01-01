@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class FeedbackCategory(str, Enum):
+class FeedbackCategory(StrEnum):
     bug = "bug"
     feature_request = "feature_request"
 

@@ -4,6 +4,9 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100
+# Matches the Lambda runtime (python3.13). Without it, ruff guesses the target
+# version, and different ruff versions guess differently.
+target-version = "py313"
 src = ["src", "tests"]
 
 [tool.ruff.lint]

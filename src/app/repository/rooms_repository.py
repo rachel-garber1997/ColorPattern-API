@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import secrets
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import boto3
 from boto3.dynamodb.conditions import Key
@@ -49,7 +49,7 @@ _secure_random = secrets.SystemRandom()
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _random_sequence(length: int, color_pool_size: int, allow_repeats: bool) -> list[int]:
