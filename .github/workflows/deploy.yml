@@ -14,7 +14,10 @@ on:
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    # The functions are arm64 (template.yaml), so build on an arm64 runner:
+    # on the default x86_64 one, `sam build --use-container` runs the arm64
+    # build image under emulation and takes many times longer.
+    runs-on: ubuntu-24.04-arm
     environment: ${{ inputs.stage }}
     concurrency:
       group: deploy-${{ inputs.stage }}
