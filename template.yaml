@@ -207,6 +207,25 @@ Resources:
             Method: GET
             Auth:
               Authorizer: NONE
+        # Swagger UI and the spec it loads - unauthenticated for the same
+        # reason (a browser can't send x-api-key when opening a page). The
+        # spec only describes routes; calling any of them still needs the key.
+        DocsApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /docs
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        OpenApiSpecApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /openapi.json
+            Method: GET
+            Auth:
+              Authorizer: NONE
     Metadata:
       BuildMethod: python3.13
 

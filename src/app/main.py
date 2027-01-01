@@ -31,6 +31,7 @@ from app.exceptions import (
     ThemeNotFoundError,
     WinEffectNotFoundError,
 )
+from app.handlers.docs import router as docs_router
 from app.handlers.feedback import router as feedback_router
 from app.handlers.players import router as players_router
 from app.handlers.profile_flourishes import router as profile_flourishes_router
@@ -49,6 +50,7 @@ app.include_router(themes_router)
 app.include_router(win_effects_router)
 app.include_router(profile_flourishes_router)
 app.include_router(feedback_router)
+app.include_router(docs_router)
 
 
 @app.get("/health")

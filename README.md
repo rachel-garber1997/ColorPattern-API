@@ -48,6 +48,7 @@ src/
       win_effects.py      Win effect catalog + equipped win effect
       profile_flourishes.py  Profile flourish catalog + equipped flourish
       feedback.py         Bug reports / feature requests
+      docs.py             GET /docs (Swagger UI) + GET /openapi.json, unauthenticated
     models/              Pydantic request AND response models - every endpoint has both
       room.py             Rooms, players, guesses, invites, room/invite lists
       player.py           Friend codes, friends, device tokens
@@ -405,6 +406,8 @@ reference to it - once nothing can reach it any more, there's no reason to wait.
 | Method | Path                  | Auth | Description                                                         |
 |--------|-----------------------|------|-----------------------------------------------------------------------|
 | GET    | `/health`             | No   | Liveness + what's actually deployed                                   |
+| GET    | `/docs`               | No   | Swagger UI for every route (see "Swagger UI" below)                  |
+| GET    | `/openapi.json`       | No   | The OpenAPI spec `/docs` renders                                      |
 | POST   | `/rooms`               | Yes  | Create a room (`mode`, `sequence_length`, `color_pool_size`, `allow_repeats`, `max_guesses`, `player_id`, `display_name`) - the creator is auto-joined |
 | GET    | `/rooms/{code}`        | Yes  | Full room state - players, guesses so far, whose turn, started, is it complete |
 | GET    | `/players/{playerId}/rooms` | Yes | Every room this player has joined, most recent first - just enough to list waiting/in-progress/done |
@@ -453,6 +456,18 @@ make openapi   # rewrites openapi.json from src/app/openapi_spec.py
 `make test` fails if a handler route is missing from `src/app/openapi_spec.py`, or if
 the committed `openapi.json` is stale - so after changing a route or model, run
 `make openapi` and commit the result.
+
+### Swagger UI
+
+The API serves its own docs: open `$API_URL/docs` in a browser (or
+http://127.0.0.1:3000/docs under `make local`). Click **Authorize** and enter the stage's API key
+(`local-dev-key` locally, or the contents of `.api-key.dev` / `.api-key.prod`), then use
+"Try it out" on any route.
+
+`GET /docs` and `GET /openapi.json` are unauthenticated, like `/health` (see `template.yaml`):
+a browser can't send `x-api-key` when opening a page. The spec only describes routes - calling
+any of them still needs the key. Because the page is served by the API itself, "Try it out" is
+same-origin and needs no CORS configuration.
 
 ```bash
 curl "$API_URL/health"
@@ -550,7 +565,7 @@ or a guess that doesn't match the room's `sequence_length`/`color_pool_size`/`al
 
 ## Authentication
 
-Every route except `GET /health` is behind a Lambda authorizer (`src/app/authorizer.py`,
+Every route except `GET /health`, `GET /docs` and `GET /openapi.json` is behind a Lambda authorizer (`src/app/authorizer.py`,
 `template.yaml`'s `HttpApi.Auth`) that checks the `x-api-key` header against the value deployed as
 `ApiKeyValue` for that stage. This is a **shared secret, not per-user identity** — there is no
 Cognito, no login, no concept of "which user" made a request anywhere in this API (the `player_id`

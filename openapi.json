@@ -25,6 +25,9 @@
       "name": "Health"
     },
     {
+      "name": "Docs"
+    },
+    {
       "name": "Rooms"
     },
     {
@@ -61,6 +64,36 @@
                 }
               }
             }
+          }
+        },
+        "security": []
+      }
+    },
+    "/docs": {
+      "get": {
+        "operationId": "get_docs",
+        "summary": "Swagger UI for this API (HTML)",
+        "tags": [
+          "Docs"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          }
+        },
+        "security": []
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "get_openapi_json",
+        "summary": "This OpenAPI spec",
+        "tags": [
+          "Docs"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
           }
         },
         "security": []

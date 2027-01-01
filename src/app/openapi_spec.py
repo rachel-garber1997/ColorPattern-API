@@ -1,7 +1,8 @@
 """OpenAPI description of every route, built from the same Pydantic models
 the handlers validate requests with and serialize responses from.
 
-Not used at runtime. `make openapi` writes it to openapi.json, and
+Served at runtime as GET /openapi.json (and rendered by GET /docs, see
+handlers/docs.py). `make openapi` also writes it to openapi.json, and
 tests/unit/test_openapi_spec.py fails if a route is added to a handler
 without an entry here, or if the committed openapi.json falls out of date.
 """
@@ -83,6 +84,8 @@ class Route:
 ROUTES: list[Route] = [
     Route("GET", "/health", "Liveness and what's deployed", "Health",
           response=HealthStatus, auth=False),
+    Route("GET", "/docs", "Swagger UI for this API (HTML)", "Docs", auth=False),
+    Route("GET", "/openapi.json", "This OpenAPI spec", "Docs", auth=False),
     # Rooms
     Route("POST", "/rooms", "Create a room (the creator is auto-joined)", "Rooms",
           status=201, request=RoomCreate, response=Room, errors=(400,),
