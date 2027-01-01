@@ -14,8 +14,8 @@
         },
         "StringLike": {
           "token.actions.githubusercontent.com:sub": [
-            "repo:rachel-garber1997/ColorPattern-API:environment:dev",
-            "repo:rachel-garber1997/ColorPattern-API:environment:prod"
+            "repo:rachel-garber1997@287335159/ColorPattern-API@1520478511:environment:dev",
+            "repo:rachel-garber1997@287335159/ColorPattern-API@1520478511:environment:prod"
           ]
         }
       }
