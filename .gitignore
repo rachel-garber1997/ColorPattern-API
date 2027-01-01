@@ -22,3 +22,6 @@ Certs/
 
 # OS
 .DS_Store
+
+# IDE
+.idea/
